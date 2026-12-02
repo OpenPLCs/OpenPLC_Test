@@ -29,7 +29,7 @@
 |---|---|---|---|
 | **P-1** | ~~断开 VPN~~ —— **不用断。** 测试工具不该跟着路由表走，该只用物理网卡（决策 51）。已按方案 A 修好，见下节 | AI | ✅ **已完成 2026-09-18，用户不用动手** |
 | **P-4** | ~~板子不在线~~ —— 用户 2026-09-18 通电，`T1-01` 四个关键词全应答 | **用户** | ✅ **已完成** |
-| **P-2** | **要一个 app 镜像**。`tools/build_image.py` 只造 bootloader 和工装镜像，不造 app。已编好：sketch 在 `$TEST/onboard/iap_probe/iap_probe.ino`，用 `D:/Soft/arduino-2/resources/app/lib/backend/resources/arduino-cli.exe compile --fqbn OpenPLC_Alpha:stm32:OPEN-PLC` 编出，产物 `$TOOL/Output/iap_probe_app.bin`（87,392 B） | AI | ✅ **已完成 2026-09-18** |
+| **P-2** | **要一个 app 镜像**。`tools/build_image.py` 只造 bootloader 和工装镜像，不造 app。已编好：sketch 在 `$TEST/onboard/iap_probe/iap_probe.ino`，用 Arduino IDE 自带的 arduino-cli（本机配置的 `ARDUINO_CLI`）`compile --fqbn OpenPLC_Alpha:stm32:OPEN-PLC` 编出，产物 `$TOOL/Output/iap_probe_app.bin`（87,392 B） | AI | ✅ **已完成 2026-09-18** |
 | **P-3** | **板子跑的是 app**，不是 bootloader。身份串 `STM32H743_383134373033510C00240039_CUSAPP_0.1.3`，UID `383134373033510C00240039` | AI | ✅ **已完成 2026-09-18** |
 
 ⚠️ **这一轮会覆盖掉板子上现在那个 `M5_SerialConflict`。**
