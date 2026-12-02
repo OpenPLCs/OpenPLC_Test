@@ -33,10 +33,14 @@ skipped = 0
 
 def get_anchor(path, pattern, all_matches=False):
     """Pull capture-group-1 out of a file. Missing file or zero matches both
-    return None so the caller can tell them apart from ""."""
+    return None so the caller can tell them apart from "".
+
+    Line endings are made LF first: a checkout with core.autocrlf=true has CRLF
+    while the installed board package has LF, and a multi-line body would
+    otherwise differ on that alone."""
     if not Path(path).exists():
         return None
-    matches = list(re.finditer(pattern, read_text(path)))
+    matches = list(re.finditer(pattern, read_text(path).replace("\r\n", "\n")))
     if not matches:
         return None
     if all_matches:
