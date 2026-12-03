@@ -55,12 +55,13 @@ add_executable(bootstand_boot
   ${IAP}/IAP_server.c ${IAP}/tcp_server.c ${IAP}/udp_server.c
   ${IAP}/bootloader_state.c ${IAP}/bkp_stash.c ${IAP}/owner_slot.c
   ${IAP}/iap_auth.c ${IAP}/iap_cert.c ${IAP}/iap_keyderive.c ${IAP}/fw_verify.c
-  ${IAP}/sha256.c ${IAP}/net_rand.c ${IAP}/uecc/uECC.c ${IAP}/IAP_boot_handoff.c ${IAP}/boot_log.c
+  ${IAP}/sha256.c ${IAP}/net_rand.c ${IAP}/uecc/uECC.c ${IAP}/IAP_boot_handoff.c ${IAP}/boot_log.c ${IAP}/boot_fault.c
   ${BOOT_ROOT}/Core/Src/usbd_cdc_flash.c)
 # Stubs first, so they shadow the HAL-backed headers in Core/Inc.
 target_include_directories(bootstand_boot PRIVATE
   ${HOST} ${HOST}/include boot/stubs ${IAP} ${BOOT_ROOT}/Core/Inc)
-target_compile_definitions(bootstand_boot PRIVATE IAP_SERVER_HOST_TEST=1)
+# BOOT_FAULT_HOST_TEST: boot_fault.c without the CMSIS barrier; SRAM4 is hostmem.c's.
+target_compile_definitions(bootstand_boot PRIVATE IAP_SERVER_HOST_TEST=1 BOOT_FAULT_HOST_TEST=1)
 target_link_libraries(bootstand_boot PRIVATE ${HOST_LIBS})
 
 # --- application half -----------------------------------------------------------

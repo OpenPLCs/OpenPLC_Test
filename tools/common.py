@@ -633,6 +633,23 @@ def boot_log_next(recs):
     return recs[-1][0] + 1 if recs else 0
 
 
+def press_reset(cli=None, tries=3):
+    """RESET over the ST-Link's NRST line, the way the button does it (a PIN
+    reset; SRAM4 is kept). True once the boot log shows a new boot. The probe
+    can be busy right after another SWD session, and a reset that did not
+    happen must not read as one, so the boot log decides and it is retried."""
+    import subprocess
+    cli = cli or get_programmer_cli()
+    for _ in range(tries):
+        mark = boot_log_next(read_boot_log_swd(cli) or [])
+        subprocess.run([str(cli), "-c", "port=SWD", "mode=HOTPLUG", "-hardRst"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        if any("Checking Starting Mod" in t for _, t in (read_boot_log_swd(cli, since=mark) or [])):
+            return True
+    return False
+
+
 def wait_boot_log_swd(cli, since, seconds, until=None, poll=2.0):
     """Text of the records numbered since or later, read over SWD every `poll`
     seconds until one contains `until` (a substring) or `seconds` pass."""

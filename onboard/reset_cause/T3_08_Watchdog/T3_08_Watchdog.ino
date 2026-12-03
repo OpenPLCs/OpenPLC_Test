@@ -1,7 +1,9 @@
-// T3-08 on the real board: the sketch reads a watchdog reset as WATCHDOG.
+// T3-08 on the real board: a watchdog reset stops the board (decision 208).
 // Driven by tools/run_t3_08.py. Prints on RS232 (C05/C06).
-// Boot 1 (not a watchdog reset): feed for 3 s, then stop feeding -> IWDG reset.
-// Boot 2: must report WATCHDOG; then feeds forever and prints "fed ok".
+// Prints why it started, feeds for 3 s, then stops feeding -> IWDG reset. The
+// bootloader must not start it again; after RESET it starts and reads PIN.
+// (Were it ever started after a watchdog reset, it would read WATCHDOG and
+// feed forever, printing "fed ok".)
 OPENPLC_APP_VERSION(1, 0, 0);
 
 #include <OpenPLC_Ports.h>
