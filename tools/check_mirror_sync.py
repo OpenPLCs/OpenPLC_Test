@@ -500,6 +500,12 @@ Section("byte-identical files")
 for _name in ("sha256.c", "iap_cert.c"):
     compare_bytes(_name, BOOT / "IAPServer" / _name,
                   LIVE / "libraries/OpenPLC_IAP/src" / _name)
+# The last fault stop and the fault stop itself (decision 208, mirror 23): the
+# bootloader, the fixture image and the application must stop the same way and
+# read each other's record.
+for _name in ("boot_fault.c", "boot_fault.h", "fault_stop.c", "fault_stop.h"):
+    compare_bytes(_name, BOOT / "IAPServer" / _name,
+                  LIVE / "cores/arduino/stm32" / _name)
 
 # iap_auth.c is NOT byte-identical and must not be: the Arduino side carries
 # only the verifying half. These two functions happen to be shared whole.
