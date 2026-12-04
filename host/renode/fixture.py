@@ -544,9 +544,31 @@ def serve(work, image, porttool, panel):
         print("  reference board:   %s  (UID %s)" % (r.ref_name, REF_UID))
         print("  plan run:  %s run <plan> --port %s --ref %s" % (porttool.name, r.port_name, r.ref_name))
         if panel:
-            # Its own folder, so this session's settings do not mix with a bench's.
-            child = subprocess.Popen([str(porttool)], cwd=str(work), env=dict(os.environ, PORTTOOL_TCP_BOARD=addr))
-            print("  panel:     started; in the wiring registration pick the control port")
+            # A test instance (decision 214): it stands beside a person's running
+            # PortTool without joining the single-instance lock, opens only sim and
+            # tcp boards, and keeps its state in its own data directory so this
+            # session's stations.json etc. never mix with a bench's. The panel is
+            # not hidden - its console goes to a log whose path is printed, with
+            # the start (time, pid) and, on stop, the end.
+            data_dir = work / "panel-data"
+            data_dir.mkdir(exist_ok=True)
+            log_path = work / "panel.log"
+            log_fh = open(log_path, "w")
+            child = subprocess.Popen([str(porttool), "--test-instance", "--data-dir", str(data_dir)],
+                                     cwd=str(work),
+                                     env=dict(os.environ, PORTTOOL_TCP_BOARD=addr),
+                                     stdout=log_fh, stderr=subprocess.STDOUT, text=True)
+            print("  panel:     started  %s  pid %d  log %s" % (time.strftime("%H:%M:%S"), child.pid, log_path))
+            print("             data dir %s" % data_dir)
+            # A test instance never collides with a running PortTool; an early
+            # exit here means a real startup failure, so point at the log.
+            time.sleep(1.0)
+            if child.poll() is not None:
+                child = None
+                print("  panel:     the fixture panel did not start. See %s" % log_path)
+                Fail("could not start the fixture panel; see %s" % log_path)
+                return 1
+            print("             in the wiring registration pick the control port")
             print("             \"Fixture firmware in Renode (%s)\"" % addr)
         else:
             print("  panel:     start PortTool with PORTTOOL_TCP_BOARD=%s set; the control-port" % addr)
@@ -559,6 +581,7 @@ def serve(work, image, porttool, panel):
         pass
     finally:
         if child is not None:
+            print("  panel:     stopping %s  pid %d" % (time.strftime("%H:%M:%S"), child.pid))
             child.terminate()
         r.close()
     return 0
