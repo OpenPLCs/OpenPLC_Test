@@ -92,12 +92,15 @@ def prod_docs():
 
 # ---------------------------------------------------------------- paths
 def get_scratch_dir():
-    """Scratch files (redirected stdout, oversized test images, phase-1 state).
+    """Scratch files (redirected stdout, test images, build copies, Renode runs).
 
-    tempfile honours TMPDIR/TEMP/TMP and falls back to /tmp, so there is no
-    platform test here to get wrong.
+    TMP/OpenPLC_Test beside the repositories: the workspace's scratch folder,
+    never committed and safe to delete. Found from this file, so it is the same
+    on every machine and needs no setting.
     """
-    return Path(tempfile.gettempdir())
+    d = Path(__file__).resolve().parent.parent.parent / "TMP" / "OpenPLC_Test"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def get_scratch_file(name):

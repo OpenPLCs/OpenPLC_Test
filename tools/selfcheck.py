@@ -6,7 +6,7 @@ the documents have theirs in OpenPLC_Instruction (tools/check_docs.py). On-board
 are not here -- they need a person or a board; --list names where they live.
 
     python tools/selfcheck.py              run everything
-    python tools/selfcheck.py --quick      skip the slow ones (every stand-in case, T1-27, T1-37, T3-05 and T3-11 Renode)
+    python tools/selfcheck.py --quick      skip the slow ones (every stand-in case and the Renode cases T1-27, T1-37, T3-05, T3-11, T4-10)
     python tools/selfcheck.py --list       say what each step is, run nothing
 
 Exit 0 = all pass, 1 = at least one failed. A check whose prerequisite is absent
@@ -65,6 +65,7 @@ CATALOG = [
      "BOOT0 held -> upload mode; a CDC request leaves lwIP down (T1-27 T1-25), in Renode"),
     ("T3-05",        "R3-08",                  "the examples boot through the real bootloader in Renode"),
     ("T3-11",        "R3-09",                  "the examples do what their headers say, in Renode"),
+    ("T4-10",        "R4-01",                  "PortTool runs a plan against the real fixture image in Renode"),
 ]
 COVERS = {cid: covers for cid, covers, _ in CATALOG}
 
@@ -83,7 +84,7 @@ def print_catalog():
     for cid, covers, name in CATALOG:
         print("  %-*s  covers %-*s  %s" % (width, cid, cov, covers, name))
     print("")
-    print("  %d steps. --quick skips the stand-in cases, T1-27, T1-37, T3-05 and T3-11." % len(CATALOG))
+    print("  %d steps. --quick skips the stand-in cases, T1-27, T1-37, T3-05, T3-11 and T4-10." % len(CATALOG))
     print("  On-board cases (tools/run_*.py, TestCase.exe against a board) are not here:")
     print("  each one's command is in %s." % CRITERIA_DOC)
 
@@ -138,7 +139,7 @@ def run_step(step_id, name, argv, needs=None, cwd=None, indent=0):
 def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--quick", action="store_true",
-                    help="skip the slow ones (every stand-in case, T1-27, T1-37, T3-05 and T3-11 Renode)")
+                    help="skip the slow ones (every stand-in case and the Renode cases T1-27, T1-37, T3-05, T3-11, T4-10)")
     ap.add_argument("--list", action="store_true", dest="list_only",
                     help="say what each step is and what it covers, run nothing")
     args = ap.parse_args()
@@ -173,7 +174,8 @@ def main():
 
     if args.quick:
         for cid in ("T1-18a-T1-18g", "T1-22", "T1-38", "T2-05", "T2-19", "T1-01", "T1-13",
-                    "T1-28", "T1-30", "T1-32", "T2-01", "T2-11", "T2-15", "T1-37", "T1-27", "T3-05", "T3-11"):
+                    "T1-28", "T1-30", "T1-32", "T2-01", "T2-11", "T2-15", "T1-37", "T1-27", "T3-05", "T3-11",
+                    "T4-10"):
             record(cid, dict((c, n) for c, _, n in CATALOG)[cid], "SKIP", "--quick")
     elif sys.platform != "win32":
         for cid in ("T1-18a-T1-18g", "T1-22", "T1-38", "T2-05", "T2-19", "T1-01", "T1-13",
@@ -209,6 +211,10 @@ def main():
                  needs=getattr(cfg, "RENODE", "") or "renode")
         run_step("T3-11", "the examples do what their headers say, in Renode",
                  [python_exe(), TESTTOOL / "host" / "renode" / "behaviour.py"],
+                 needs=getattr(cfg, "RENODE", "") or "renode")
+        # Takes $PORTTOOL's built fixture image and PortTool (start.sh fixture, start.sh tool).
+        run_step("T4-10", "PortTool runs a plan against the real fixture image in Renode",
+                 [python_exe(), TESTTOOL / "host" / "renode" / "fixture.py"],
                  needs=getattr(cfg, "RENODE", "") or "renode")
 
     Section("summary")

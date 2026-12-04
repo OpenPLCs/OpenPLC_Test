@@ -1,0 +1,23 @@
+// Loaded on top of plc_h743.repl by fixture.py (case T4-10): what the fixture
+// image needs of the board and the chip model does not have.
+
+// The Ethernet PHY, a LAN8742A at address 0, as in Renode's nucleo_h753zi.repl:
+// without one eth.link finds nothing on MDIO. Id2 as the board's own PHY reports
+// it (0x0007C131, what the plans' ethernet-link step checks).
+phy: Network.EthernetPhysicalLayer @ ethernet 0
+    BasicControl: 0x3100
+    BasicStatus: 0x782D
+    Id1: 0x0007
+    Id2: 0xC131
+    AutoNegotiationAdvertisement: 0x01E1
+    AutoNegotiationLinkPartnerBasePageAbility: 0x0001
+    AutoNegotiationExpansion: 0x0064
+    AutoNegotiationNextPageTransmit: 0x2001
+    VendorSpecific15: 0x1058
+
+// VREFBUF is only a tag in the chip model, so its ready flag never sets and
+// every analog port refuses to start. Reads as enabled and ready on scale 0
+// (2.5 V): ENVR | VRR.
+sysbus:
+    init add:
+        Tag <0x58003C00, 0x58003C03> "VREFBUF_CSR" 0x9
