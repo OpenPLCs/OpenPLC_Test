@@ -64,6 +64,10 @@ REF_UID = "%08X%08X%08X" % REF_UID_WORDS
 # (port letter, pin), channel 1..8: $BOOT IAPServer/fault_stop.c and TestCase/common/port_din.c.
 DO_PINS = (("B", 13), ("B", 0), ("H", 15), ("E", 4), ("A", 8), ("A", 9), ("I", 7), ("E", 5))
 DI_PINS = (("C", 6), ("B", 5), ("B", 6), ("B", 7), ("H", 10), ("H", 11), ("I", 5), ("I", 6))
+# RY1..RY6 ($BOOT IAPServer/fault_stop.c). DO7, DO8 reach the reference DI
+# directly (PortTool's default registration, refboard.Default), so six relays.
+RY_PINS = (("I", 8), ("I", 10), ("I", 11), ("G", 7), ("G", 3), ("D", 3))
+AND_GATE_CS = HERE / "gpio_and_gate.cs"
 BANK = 1 << 20
 SD_SECTORS, SD_SPC, SD_FATSZ, SD_ROOT = 131072, 4, 128, 512   # 64 MiB, FAT16
 RENODE_START_S = 60
@@ -157,6 +161,30 @@ def wiring_lines():
                   'mach set "plc"',
                   "connector Connect sysbus.gpioPort%s do%d" % (ip, n),
                   "do%d SelectDestinationPin sysbus.gpioPort%s %d" % (n, ip, in_)]
+    # The other direction: the board under test's DO n reaches the reference
+    # DI n only through relay RY n's contact (n = 1..6), DO7 / DO8 go straight
+    # there (PORTTOOL-FLOW.md C.3.6 "DO、继电器一条链", C.3.7 reference wiring).
+    # gpio_and_gate.cs ANDs the DO and the relay, both outputs on "plc", onto a
+    # DI input on "ref"; a plain connector carries DO7 / DO8. This is what the
+    # panel's dout.load and relay.cycle with the reference board exercise.
+    lines += ["include @%s" % AND_GATE_CS.as_posix()]
+    for n, ((dp, dn), (ip, in_)) in enumerate(zip(DO_PINS, DI_PINS), 1):
+        if n <= len(RY_PINS):
+            rp, rn = RY_PINS[n - 1]
+            lines += ['emulation CreateGpioAndGate "chain%d"' % n,
+                      'mach set "plc"',
+                      "chain%d AddSource sysbus.gpioPort%s %d 0" % (n, dp, dn),
+                      "chain%d AddSource sysbus.gpioPort%s %d 1" % (n, rp, rn),
+                      'mach set "ref"',
+                      "chain%d SelectDestinationPin sysbus.gpioPort%s %d" % (n, ip, in_)]
+        else:
+            lines += ['emulation CreateGPIOConnector "chain%d"' % n,
+                      'mach set "plc"',
+                      "connector Connect sysbus.gpioPort%s chain%d" % (dp, n),
+                      "chain%d SelectSourcePin sysbus.gpioPort%s %d" % (n, dp, dn),
+                      'mach set "ref"',
+                      "connector Connect sysbus.gpioPort%s chain%d" % (ip, n),
+                      "chain%d SelectDestinationPin sysbus.gpioPort%s %d" % (n, ip, in_)]
     # CAN to CAN (FDCAN1 on PB9 / PI9), the two boards alone on the bus.
     lines += ['emulation CreateCANHub "canbus"',
               'mach set "ref"', "connector Connect sysbus.fdcan1 canbus",
@@ -383,12 +411,83 @@ def renode_plan(work, only=()):
     return out
 
 
+def last_din(line, seconds):
+    """The reference board's DI1..DI8 from its latest complete din frame
+    (ch1..ch8), as {'1': '0', ...}; None if none arrived in the window. Only
+    frames with all eight channels count, so a trailing half-read line (the
+    newest recv can cut one mid-way) is never mistaken for an all-low reading."""
+    last = None
+    for f in line.drain(seconds).splitlines():
+        if not f.startswith("!din"):
+            continue
+        chans = {k: v for k, v in re.findall(r"ch(\d)=(\d)", f)}
+        if len(chans) == 8:
+            last = chans
+    return last
+
+
+def chain_check(r):
+    """Drive the two boards over their command ports and confirm the board under
+    test's DO n reaches the reference DI n only when relay RY n is also closed
+    (n = 1..6), DO7 / DO8 straight through: the DO -> relay -> reference DI chain
+    gpio_and_gate.cs models (the other direction from the plan's din steps). This
+    is a direct, fast proof the wiring is there -- the panel's dout.load and
+    relay.cycle with the reference board are what judge it against the plan's
+    limits; those limits are not duplicated here."""
+    Section("the DO -> relay -> reference DI chain")
+    plc, ref = Line(r.tcp), Line(r.ref_tcp)
+    allch = "1,2,3,4,5,6,7,8"
+    expect = lambda bits: {str(n): b for n, b in zip(range(1, 9), bits)}
+    relays_on = "pt.start relay ch=1,2,3,4,5,6 mode=hold on=1"
+    try:
+        ref.send("pt.start din ch=%s period=100" % allch)
+        plc.send(relays_on)
+        plc.drain(0.5)
+        plc.send("pt.start dout mode=hold ch=%s duty=%s" % (allch, ",".join("%d:255" % n for n in range(1, 9))))
+        plc.drain(0.6)
+        phases = [("relays closed, all DO high", expect("11111111"), last_din(ref, 1.5))]
+        # Relays open, DO still high: DO1..6 gated off, DO7 / DO8 still through.
+        plc.send("pt.stop relay")
+        plc.drain(0.6)
+        phases.append(("relays open,   all DO high", expect("00000011"), last_din(ref, 1.5)))
+        # Relays closed again, every DO low: nothing reaches the reference DI.
+        plc.send(relays_on)
+        plc.drain(0.3)
+        plc.send("pt.set dout duty=" + ",".join("%d:0" % n for n in range(1, 9)))
+        plc.drain(0.6)
+        phases.append(("relays closed, all DO low ", expect("00000000"), last_din(ref, 1.5)))
+        # One DO (with its relay) at a time: only its own reference DI reads 1,
+        # so a swapped or shorted wire would show.
+        for n in (1, 4, 6, 7):
+            plc.send("pt.set dout duty=" + ",".join("%d:%d" % (c, 255 if c == n else 0) for c in range(1, 9)))
+            plc.drain(0.6)
+            phases.append(("only DO%d high (+ its relay)" % n,
+                           expect("".join("1" if c == n else "0" for c in range(1, 9))), last_din(ref, 1.5)))
+        ok = True
+        for name, want, got in phases:
+            good = got == want
+            ok = ok and good
+            (Ok if good else Fail)("  %-26s %s" % (name, "reference DI as expected" if good
+                                                   else "got %s, want %s" % (got, want)))
+        return ok
+    finally:
+        plc.send("pt.stop dout")
+        plc.drain(0.2)
+        plc.send("pt.stop relay")
+        plc.drain(0.2)
+        ref.send("pt.stop din")
+        ref.drain(0.2)
+        plc.close()
+        ref.close()
+
+
 def run_plan(work, image, porttool, only=()):
     plan = renode_plan(work, only)
     if plan is None:
         return 2
     Section("Renode")
     r = Renode(work, image, ref=True)
+    chain_ok = bool(only)   # the chain check runs for the whole case, not a subset
     try:
         if not r.wait_up():
             Fail("the firmware did not answer pt.id in %d s; Renode's console is %s"
@@ -400,6 +499,8 @@ def run_plan(work, image, porttool, only=()):
         report = work / "report.json"
         out, rc = run_capture([porttool, "run", plan, "--port", r.port_name, "--ref", r.ref_name, "--json", report])
         print(out.rstrip())
+        if not only:
+            chain_ok = chain_check(r)
     finally:
         r.close()
 
@@ -412,28 +513,36 @@ def run_plan(work, image, porttool, only=()):
     bad = [s for s in steps if s.get("outcome") != "PASS"]
     for s in steps:
         (Ok if s.get("outcome") == "PASS" else Fail)("  %-18s %s %s" % (s.get("id"), s.get("outcome"), s.get("reason") or ""))
+    if not only:
+        (Ok if chain_ok else Fail)("  %-18s %s" % ("do-relay-di chain", "PASS" if chain_ok else "FAIL"))
     want = len([i for i in RENODE_STEPS if not only or i in only])
-    if rc != 0 or bad or len(steps) != want:
-        Fail("FAIL - %d of %d steps did not pass (PortTool exit %d); files in %s" % (len(bad), want, rc, work))
+    if rc != 0 or bad or len(steps) != want or not chain_ok:
+        Fail("FAIL - %d of %d steps did not pass (PortTool exit %d)%s; files in %s"
+             % (len(bad), want, rc, "" if chain_ok else ", and the DO/relay/DI chain did not hold", work))
         return 1
-    Ok("PASS - PortTool ran all %d steps against the fixture image in Renode" % want)
+    Ok("PASS - PortTool ran all %d steps against the fixture image in Renode, and the DO -> relay -> reference DI chain holds" % want)
     shutil.rmtree(str(work), ignore_errors=True)   # the card image alone is 64 MiB
     return 0
 
 
 def serve(work, image, porttool, panel):
-    """Renode stays up for a person: the port name for porttool run, and with
-    panel a PortTool panel that lists the board in its control-port menu."""
+    """Renode stays up for a person: both boards (board under test and reference)
+    with their whole wiring, the port name for porttool run, and with panel a
+    PortTool panel that lists the board under test in its control-port menu. The
+    reference port name is printed so it can be given to the panel (/api/ref) or
+    driven by hand, which is how the DO -> relay -> reference DI chain is checked."""
     import os
-    r = Renode(work, image)
+    r = Renode(work, image, ref=True)
     child = None
     try:
         if not r.wait_up():
             Fail("the firmware did not answer pt.id; Renode's console is %s" % (work / "console.txt"))
             return 1
         addr = r.port_name.split(":", 1)[1]
-        print("The fixture image is running in Renode (UID %s)." % UID)
-        print("  plan run:  %s run <plan> --port %s" % (porttool.name, r.port_name))
+        print("The fixture image is running in Renode twice (UID %s)." % UID)
+        print("  board under test:  %s" % r.port_name)
+        print("  reference board:   %s  (UID %s)" % (r.ref_name, REF_UID))
+        print("  plan run:  %s run <plan> --port %s --ref %s" % (porttool.name, r.port_name, r.ref_name))
         if panel:
             # Its own folder, so this session's settings do not mix with a bench's.
             child = subprocess.Popen([str(porttool)], cwd=str(work), env=dict(os.environ, PORTTOOL_TCP_BOARD=addr))
