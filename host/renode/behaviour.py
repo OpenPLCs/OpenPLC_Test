@@ -33,8 +33,8 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, read_text, run_capture  # noqa: E402
-from run import (FQBN, PLATFORM, RENODE_TIMEOUT, boot_log_commands, boot_log_text,  # noqa: E402
-                 flash_banks, symbols)
+from run import (FQBN, PLATFORM, RENODE_TIMEOUT, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
+                 boot_log_text, flash_banks, symbols)
 import netpeer  # noqa: E402
 import ymodem  # noqa: E402
 
@@ -47,8 +47,9 @@ GPIO_BASE = {"A": 0x58020000, "B": 0x58020400, "C": 0x58020800, "D": 0x58020C00,
 ODR = 0x14
 DAC_DHR12R1, DAC_DHR12R2 = 0x40007408, 0x40007414
 SD_IMAGE_SIZE = 64 << 20
-# The app's setup() starts about 6.6 s of virtual time after reset.
-BOOT_S = 8
+# With the TIM6 tick scaled (run.TIM6_SCALE_HOOK), the app's setup() starts about
+# 2.2 s of virtual time after reset, not three times that.
+BOOT_S = 4
 BRIDGE_CS = HERE / "udp_frame_bridge.cs"
 
 # LAN8742A as in Renode's nucleo_h753zi.repl; the platform has no PHY, and without
@@ -177,6 +178,7 @@ def header(w, ex):
         "sysbus LoadBinary @%s/bank1.bin 0x08000000" % p,
         "sysbus LoadBinary @%s/bank2.bin 0x08100000" % p,
         "cpu VectorTableOffset 0x08000000",
+        TIM6_SCALE_HOOK,
         "uart4 CreateFileBackend @%s/uart4.txt true" % p,
         "usart2 CreateFileBackend @%s/usart2.txt true" % p,
     ]

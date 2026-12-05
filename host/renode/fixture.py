@@ -31,7 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from common import EXE, Fail, Ok, Section, cfg, get_scratch_dir, read_text, run_capture  # noqa: E402
-from run import PLATFORM  # noqa: E402
+from run import PLATFORM, TIM6_SCALE_HOOK  # noqa: E402
+import nettcp  # noqa: E402
 
 BOARD = HERE / "fixture_board.repl"
 VREFINT_V = 1.212
@@ -47,6 +48,11 @@ RENODE_STEPS = {
     "eth-link": None, "rtc": None, "indicator-drive": None, "high-side-out": None,
     "dout-blink": None, "relays": None, "temperature": None, "analog-in": None,
     "analog-out": None, "rs232-loopback": None, "rs485-pins": None, "teardown": None,
+    # The Ethernet session: the board leases an address from nettcp.py (DHCP over
+    # the frame bridge) and listens on it; PortTool dials the loopback-range
+    # address through nettcp.py's user-space TCP relay. DHCP plus a TCP handshake
+    # take longer than a board, so these get more than the plan's 30 s.
+    "eth-down": 60000, "eth-up": 60000, "eth-throughput": 90000,
     # The reference board (a second machine, same image) drives its DO n, the
     # board under test reads DI n: the plan's eight pairs.
     "digital-in-ref-1": None, "digital-in": None, "digital-in-ref-2": None, "digital-in-2": None,
@@ -68,6 +74,9 @@ DI_PINS = (("C", 6), ("B", 5), ("B", 6), ("B", 7), ("H", 10), ("H", 11), ("I", 5
 # directly (PortTool's default registration, refboard.Default), so six relays.
 RY_PINS = (("I", 8), ("I", 10), ("I", 11), ("G", 7), ("G", 3), ("D", 3))
 AND_GATE_CS = HERE / "gpio_and_gate.cs"
+BRIDGE_CS = HERE / "udp_frame_bridge.cs"
+# The board's eth listener, matching station6-poweron.json's eth steps (port=5000).
+ETH_TCP_PORT = 5000
 BANK = 1 << 20
 SD_SECTORS, SD_SPC, SD_FATSZ, SD_ROOT = 131072, 4, 128, 512   # 64 MiB, FAT16
 RENODE_START_S = 60
@@ -93,8 +102,9 @@ def fat16_image():
     return bytes(img)
 
 
-def free_port():
-    s = socket.socket()
+def free_port(kind=socket.SOCK_STREAM):
+    # Ask for the kind the caller binds: Windows reserves TCP and UDP separately.
+    s = socket.socket(socket.AF_INET, kind)
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
     s.close()
@@ -118,11 +128,10 @@ def machine_lines(name, uid_words, port, w, card):
         # at the default 100 MIPS this host runs the firmware about 7x slower
         # than real time, at 10 Renode keeps virtual time on the wall clock.
         "cpu PerformanceInMips 10",
-        # The HAL tick is TIM6. The firmware programs its prescaler for the 200 MHz
-        # timer clock its PLL setup gives; Renode's clock tree stays on the 64 MHz
-        # HSI, so the tick would run at 0.32 kHz and every HAL_Delay take three
-        # times as long. Scale what the firmware writes to what the model clocks.
-        'sysbus SetHookBeforePeripheralWrite sysbus.timer6 "if offset == 0x28: value = (value + 1) * 64 // 200 - 1"',
+        # The HAL tick is TIM6; scale the prescaler the firmware writes to the
+        # model's clock so every HAL_Delay lasts its real time. One helper shared
+        # with the bootloader Renode cases (run.TIM6_SCALE_HOOK).
+        TIM6_SCALE_HOOK,
         # VREFINT is ADC3 channel 19, and the ADC model has channels 0..18: sampling
         # 19 takes Renode down (IndexOutOfRange in STM32_ADC_Common). What the
         # firmware writes for channel 19 -- its place in the sequence (SQR1 SQ1)
@@ -192,7 +201,20 @@ def wiring_lines():
     return lines
 
 
-def resc_lines(work, image, port, ref_port):
+def eth_bridge_lines(bridge_port, peer_port):
+    """The board under test's Ethernet on a Renode switch with a host process on
+    the other side (nettcp.py), through udp_frame_bridge.cs: one UDP datagram per
+    frame over 127.0.0.1, no TAP and no admin. Same path T3-11's Ethernet_IP uses;
+    only the board under test ('plc') is wired -- the eth session runs there."""
+    return ["include @%s" % BRIDGE_CS.as_posix(),
+            'emulation CreateUdpFrameBridge "ethbr" %d %d' % (bridge_port, peer_port),
+            'emulation CreateSwitch "ethsw"',
+            "connector Connect ethbr ethsw",
+            'mach set "plc"',
+            "connector Connect sysbus.ethernet ethsw"]
+
+
+def resc_lines(work, image, port, ref_port, bridge_port, peer_port):
     w = work.as_posix()
     bank1 = bytearray(b"\xFF" * BANK)
     bank1[:len(image)] = image
@@ -203,6 +225,7 @@ def resc_lines(work, image, port, ref_port):
     lines += machine_lines("plc", UID_WORDS, port, w, True)
     if ref_port:
         lines += machine_lines("ref", REF_UID_WORDS, ref_port, w, False) + wiring_lines()
+    lines += eth_bridge_lines(bridge_port, peer_port)
     return lines + ["start"]
 
 
@@ -244,7 +267,11 @@ class Renode(object):
         self.port_name = "tcp:127.0.0.1:%d" % self.tcp
         self.ref_tcp = free_port() if ref else 0
         self.ref_name = "tcp:127.0.0.1:%d" % self.ref_tcp if ref else ""
-        (work / "run.resc").write_text("\n".join(resc_lines(work, image, self.tcp, self.ref_tcp)) + "\n")
+        # UDP ports for the Ethernet frame bridge (nettcp.py <-> udp_frame_bridge.cs).
+        self.eth_bridge_port = free_port(socket.SOCK_DGRAM)
+        self.eth_peer_port = free_port(socket.SOCK_DGRAM)
+        (work / "run.resc").write_text("\n".join(
+            resc_lines(work, image, self.tcp, self.ref_tcp, self.eth_bridge_port, self.eth_peer_port)) + "\n")
         self.console = (work / "console.txt").open("w", encoding="utf-8")
         # stdin stays open until Renode quits (see run.py). --console opens no port.
         self.p = subprocess.Popen([cfg.RENODE, "--disable-gui", "--console", "-e",
@@ -488,20 +515,29 @@ def run_plan(work, image, porttool, only=()):
     Section("Renode")
     r = Renode(work, image, ref=True)
     chain_ok = bool(only)   # the chain check runs for the whole case, not a subset
+    peer = None
     try:
         if not r.wait_up():
             Fail("the firmware did not answer pt.id in %d s; Renode's console is %s"
                  % (RENODE_START_S, work / "console.txt"))
             return 1
         Ok("the fixture image is up twice: board under test on %s, reference board on %s" % (r.port_name, r.ref_name))
+        # The host on the board's Ethernet: answers DHCP/ARP and relays PortTool's
+        # TCP to the board's listener, so the eth-down/up/throughput steps run.
+        peer = nettcp.EthPeer(r.eth_peer_port, r.eth_bridge_port, ETH_TCP_PORT)
+        peer.start()
 
         Section("PortTool runs %s, the steps Renode can run" % SHIPPED_PLAN.name)
         report = work / "report.json"
         out, rc = run_capture([porttool, "run", plan, "--port", r.port_name, "--ref", r.ref_name, "--json", report])
         print(out.rstrip())
+        for line in peer.log:
+            print("  eth peer: %s" % line)
         if not only:
             chain_ok = chain_check(r)
     finally:
+        if peer is not None:
+            peer.close()
         r.close()
 
     Section("verdict")
@@ -521,7 +557,9 @@ def run_plan(work, image, porttool, only=()):
              % (len(bad), want, rc, "" if chain_ok else ", and the DO/relay/DI chain did not hold", work))
         return 1
     Ok("PASS - PortTool ran all %d steps against the fixture image in Renode, and the DO -> relay -> reference DI chain holds" % want)
-    shutil.rmtree(str(work), ignore_errors=True)   # the card image alone is 64 MiB
+    import os
+    if not os.environ.get("PT_KEEP_WORK"):
+        shutil.rmtree(str(work), ignore_errors=True)   # the card image alone is 64 MiB
     return 0
 
 
@@ -534,10 +572,14 @@ def serve(work, image, porttool, panel):
     import os
     r = Renode(work, image, ref=True)
     child = None
+    peer = None
     try:
         if not r.wait_up():
             Fail("the firmware did not answer pt.id; Renode's console is %s" % (work / "console.txt"))
             return 1
+        # So a person's panel can run the eth steps too (DHCP + TCP relay).
+        peer = nettcp.EthPeer(r.eth_peer_port, r.eth_bridge_port, ETH_TCP_PORT)
+        peer.start()
         addr = r.port_name.split(":", 1)[1]
         print("The fixture image is running in Renode twice (UID %s)." % UID)
         print("  board under test:  %s" % r.port_name)
@@ -583,6 +625,8 @@ def serve(work, image, porttool, panel):
         if child is not None:
             print("  panel:     stopping %s  pid %d" % (time.strftime("%H:%M:%S"), child.pid))
             child.terminate()
+        if peer is not None:
+            peer.close()
         r.close()
     return 0
 

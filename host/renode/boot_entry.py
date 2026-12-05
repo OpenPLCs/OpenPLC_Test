@@ -35,7 +35,8 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, run_capture  # noqa: E402
-from run import FQBN, PLATFORM, boot_log_commands, boot_log_text, flash_banks, symbols  # noqa: E402
+from run import (FQBN, PLATFORM, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
+                 boot_log_text, flash_banks, symbols)
 
 APP_EXAMPLE = "SystemLED"
 # $BOOT/IAPServer/IAP_boot_handoff.h
@@ -44,10 +45,11 @@ HANDOFF_MAGIC = 0x504C4321
 HANDOFF_VERSION = 1
 REQ_CDC, REQ_ETH = 1, 2
 RSR_PORRSTF, RSR_SFTRSTF = 1 << 23, 1 << 24
-# Virtual seconds. The 2 s BOOT0 window ends before RELEASE_AT; the factory
-# reset arms 10 s after the window opens, well after it.
-RELEASE_AT = 7
-RUN_SECONDS = 14
+# Virtual seconds, with the TIM6 tick scaled so these are the board's real times.
+# The 2 s BOOT0 window ends before RELEASE_AT; the factory reset arms 10 s after
+# the window opens, so releasing at RELEASE_AT (< 10 s) means no factory reset.
+RELEASE_AT = 4
+RUN_SECONDS = 9
 RENODE_TIMEOUT = 600
 HOOKED = ("MX_LWIP_Init", "MX_USB_DEVICE_Init")
 
@@ -68,6 +70,7 @@ def run_renode(work, boot_sym, run):
         "sysbus LoadBinary @%s/bank1.bin 0x08000000" % w,
         "sysbus LoadBinary @%s/bank2.bin 0x08100000" % w,
         "cpu VectorTableOffset 0x08000000",
+        TIM6_SCALE_HOOK,
     ]
     for name in HOOKED:
         lines.append('cpu AddHook 0x%08X "self.InfoLog(\'HIT %s\')"' % (boot_sym[name], name))

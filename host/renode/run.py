@@ -48,10 +48,24 @@ OWNER_FORMAT_VER = 4
 # The UID the Renode run pins (run_renode()); the owner record names that board.
 RENODE_UID = bytes(12)
 
-# The bootloader spends about 6.5 s of virtual time in its boot-relay window.
-RUN_SECONDS = 15
+# The HAL tick runs off TIM6. The firmware programs its prescaler for the
+# 200 MHz timer clock its PLL setup gives, but Renode's clock tree stays on the
+# 64 MHz HSI, so without a correction a HAL_Delay takes about three times as long
+# (the tick is 200/64 too slow) and every boot window runs three times its real
+# length. Scaling the prescaler the firmware writes (TIM6_PSC, offset 0x28) by
+# 64/200 puts virtual time back on the board's. One helper, used by every Renode
+# case whose timing comes from the HAL tick: T3-05 (here), T1-27, T1-37, T3-11,
+# T1-41 and T4-10 (fixture.py).
+TIM6_SCALE_HOOK = ('sysbus SetHookBeforePeripheralWrite sysbus.timer6 '
+                   '"if offset == 0x28: value = (value + 1) * 64 // 200 - 1"')
+
+# With the tick scaled, the bootloader's boot window is its real ~2.5 s, not
+# three times that; the signature check runs in virtual time from the CPU model.
+RUN_SECONDS = 8
 # Second run with a fresh hook on loop(): proves loop() is still being entered.
-TAIL_SECONDS = 10
+# Longer than the slowest example's one pass of loop(): AO_Outputs steps five
+# currents 3 s apart, 15 s per pass.
+TAIL_SECONDS = 18
 
 SD_IMAGE_SIZE = 64 << 20
 # Wall clock. A failing command in a Renode script leaves Renode at its prompt for good.
@@ -140,6 +154,7 @@ def run_renode(renode, work, sym, sd_image):
         "sysbus LoadBinary @%s/bank1.bin 0x%08X" % (w, FLASH),
         "sysbus LoadBinary @%s/bank2.bin 0x%08X" % (w, FLASH + FLASH_SIZE // 2),
         "cpu VectorTableOffset 0x%08X" % FLASH,
+        TIM6_SCALE_HOOK,
         # The card-detect pin reads "present" in Renode; without a card the
         # SDMMC model never answers CMD0 and setup() hangs.
         "machine SdCardFromFile @%s sysbus.sdmmc 0x%X false" % (sd_image.as_posix(), SD_IMAGE_SIZE),

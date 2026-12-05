@@ -37,7 +37,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, read_text, run_capture  # noqa: E402
-from run import FQBN, PLATFORM, boot_log_commands, boot_log_text, flash_banks, symbols  # noqa: E402
+from run import (FQBN, PLATFORM, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
+                 boot_log_text, flash_banks, symbols)
 
 GPIO_BASE = {c: 0x58020000 + 0x400 * i for i, c in enumerate("ABCDEFGHI")}
 MODER, ODR = 0x00, 0x14
@@ -49,10 +50,11 @@ LED3 = ("E", 2)
 LED_SAMPLES, LED_STEP_MS = 50, 100
 BANK = 1 << 20
 RENODE_TIMEOUT = 900
-# Virtual seconds before the fault. The bootloader's HAL tick runs at a third of
-# its pace in Renode (TIM6 on the model's HSI clock), so its 2 s start window is
-# 6 s, and at 10 MIPS the signature check takes several more.
-BOOT_S = {"bootloader": 12, "fixture": 5, "sketch": 30, "watchdog": 30}
+# Virtual seconds before the fault. The TIM6 tick is scaled (run.TIM6_SCALE_HOOK)
+# so the 2 s start window is its real length, not 6 s; at 10 MIPS the signature
+# check still takes several seconds of its own (CPU-bound, the scaling does not
+# touch it), which is why the sketch and watchdog runs keep a margin.
+BOOT_S = {"bootloader": 8, "fixture": 4, "sketch": 26, "watchdog": 14}
 
 
 def stop_pins():
@@ -97,6 +99,7 @@ def run_renode(work, kind, ports, reset_handler, app_setup):
         "sysbus LoadBinary @%s/bank2.bin 0x08100000" % w,
         "cpu VectorTableOffset 0x08000000",
         "cpu PerformanceInMips 10",   # wall-clock pace instead of a seventh of it
+        TIM6_SCALE_HOOK,
         'cpu AddHook 0x%08X "self.ErrorLog(\'HIT reset\')"' % reset_handler,
     ]
     if app_setup:
