@@ -43,6 +43,7 @@ CATALOG = [
     ("P2",           "ENG-03 R1-06 R1-07 R2-01 R1-14 R3-04", "cross-repo mirrored code has not diverged (calibration area: three ways)"),
     ("P11",          "ENG-05",                 "the packaged IAPTool is not behind the repository"),
     ("P20",          "R1-20",                  "$BOOT's golden_vectors.h has the shape the shipping IAPTool produces"),
+    ("P21",          "R4-04",                  "the port spec table and PORT-SPECS.md name the same keys"),
     ("T1-18a-T1-18g", "R1-21",                 "IAPTool key/certificate match and first-upload claim against a stand-in board"),
     ("T1-22",        "R1-27",                  "a power cut in the erase window, then a re-upload, on the stand-in"),
     ("T1-38",        "R1-40",                  "the version gate: older refused, --force once, on the stand-in"),
@@ -173,6 +174,8 @@ def main():
              [python_exe(), HERE / "check_tool_sync.py"], cwd=repo)
     run_step("P20", "$BOOT's golden_vectors.h has the shape the shipping IAPTool produces",
              [python_exe(), HERE / "check_golden_vectors.py"], cwd=repo)
+    run_step("P21", "the port spec table and PORT-SPECS.md name the same keys",
+             [python_exe(), HERE / "check_port_specs.py"], cwd=repo)
 
     if args.quick:
         for cid in ("T1-18a-T1-18g", "T1-22", "T1-38", "T2-05", "T2-19", "T1-01", "T1-13",
