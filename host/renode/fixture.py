@@ -421,6 +421,20 @@ def survey(work, image):
     return 0
 
 
+# Time limits that only a real board's clock can meet: the main loop's longest
+# gap between Ethernet passes (decision 254).
+TIMING_KEYS = ("eth.wait_max_us",)
+
+
+def is_timing(check):
+    """A transfer-rate or loop-time limit (decision 255: *.rate_min, *.write_min,
+    *.read_min, and TIMING_KEYS). Renode's emulated CPU and bridged network set
+    no real speed, so T4-10 leaves these out; the rest of each step is judged by
+    the plan's own checks."""
+    spec = check.get("spec", "")
+    return spec in TIMING_KEYS or spec.rsplit(".", 1)[-1] in ("rate_min", "write_min", "read_min")
+
+
 def renode_plan(work, only=()):
     """The shipped station plan cut down to RENODE_STEPS, written into work.
     Checks are the plan's own, so a limit changed there is the limit judged here."""
@@ -431,7 +445,8 @@ def renode_plan(work, only=()):
         Fail("%s no longer has the step(s) %s -- update RENODE_STEPS" % (SHIPPED_PLAN.name, ", ".join(gone)))
         return None
     plan["name"] += " - the steps Renode can run (T4-10)"
-    plan["steps"] = [dict(s, timeout_ms=RENODE_STEPS[s["id"]] or s.get("timeout_ms"))
+    plan["steps"] = [dict(s, timeout_ms=RENODE_STEPS[s["id"]] or s.get("timeout_ms"),
+                          checks=[c for c in s.get("checks", []) if not is_timing(c)])
                      for s in plan["steps"] if s["id"] in RENODE_STEPS and (not only or s["id"] in only)]
     out = work / "plan.json"
     out.write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
