@@ -24,6 +24,7 @@ Step ids ARE the case ids, so "P2 passed" has exactly one meaning.
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -162,6 +163,25 @@ def write_result(started, quick):
     for old in sorted(RESULT_DIR.glob("????????-??????.json"))[:-RESULTS_KEPT]:
         old.unlink()
     return path
+
+
+def bash_exe():
+    """The bash that runs $PORTTOOL's TestCase/test.sh. On Windows a bare "bash"
+    is looked up in System32 before PATH, which is WSL's launcher (it fails with
+    "execvpe(/bin/bash) failed" when no distribution is set up), so take Git for
+    Windows' bash next to git.exe instead."""
+    if sys.platform != "win32":
+        return "bash"
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower() and "windowsapps" not in found.lower():
+        return found
+    git = shutil.which("git")
+    if git:
+        root = Path(git).resolve().parent.parent  # <Git>/cmd/git.exe or <Git>/mingw64/bin/git.exe
+        for cand in (root / "bin" / "bash.exe", root.parent / "bin" / "bash.exe", root / "usr" / "bin" / "bash.exe"):
+            if cand.is_file():
+                return str(cand)
+    return "bash"
 
 
 def record(step_id, name, state, note=""):
@@ -303,9 +323,10 @@ def main():
         # (gcc / g++), which is why go test ./... skips them: a status table
         # once showed T4-05 passing for two days after it had broken.
         porttool = Path(getattr(cfg, "PORTTOOL_REPO", ""))
+        bash = bash_exe()
         for cid in ("T4-01", "T4-05"):
             run_step(cid, dict((c, n) for c, _, n in CATALOG)[cid],
-                     ["bash", "TestCase/test.sh", cid.lower()], needs="bash", cwd=porttool)
+                     [bash, "TestCase/test.sh", cid.lower()], needs=bash, cwd=porttool)
         # Takes $PORTTOOL's built fixture image and PortTool (start.sh fixture, start.sh tool).
         run_step("T4-10", "PortTool runs a plan against the real fixture image in Renode",
                  [python_exe(), TESTTOOL / "host" / "renode" / "fixture.py"],
