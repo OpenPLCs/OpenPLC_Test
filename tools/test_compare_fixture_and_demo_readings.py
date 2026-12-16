@@ -68,6 +68,19 @@ AI1 = [("1250", "0.10", "8200"), ("8750", "0.20", "57000")]
 AI2 = [("1250", "-0.05", "8100"), ("8750", "0.00", "56900")]
 
 
+# The tolerances the cases are written against, in the spec table's shape. The
+# repository's own table is checked separately (test_repo_table_has_every_key).
+TOLS = {"ai": 0.5, "ao": 0.5, "temp": 2.0, "vdda": 10.0}
+
+
+def spec_table(tols=None, drop=()):
+    tols = dict(TOLS, **(tols or {}))
+    return {"schema": 1, "version": "test", "specs": [
+        {"key": key, "port": key.split(".")[0], "kind": "metric", "firmware": ["user"], "op": "range",
+         "min": -tols[kind], "max": tols[kind], "status": "draft"}
+        for kind, key in cmp.SPEC_KEYS.items() if key not in drop]}
+
+
 def record(steps, uid=UID):
     return {"plan": "station6-poweron", "limit_version": "1", "tool_version": "0.18.13",
             "firmware": "0.18.9", "board_uid": uid, "port": "COM12",
@@ -85,6 +98,8 @@ class Compare(unittest.TestCase):
         return str(p)
 
     def run_main(self, *argv):
+        if "--specs" not in argv:
+            argv += ("--specs", self.write("port-specs.json", spec_table()))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cmp.main(list(argv))
@@ -120,6 +135,30 @@ class Compare(unittest.TestCase):
                                          step("6", "user", 300, AI1, demo_ai2)]))
         code, out, _ = self.run_main(p, "--ai-tol", "1.0")
         self.assertEqual(code, 0, out)
+
+    def test_tolerance_from_the_table(self):
+        demo_ai2 = [("1250", "-0.05", "8100"), ("8750", "0.80", "57500")]
+        p = self.write("r.json", record([step("2", "functional", 100, AI1, AI2),
+                                         step("6", "user", 300, AI1, demo_ai2)]))
+        code, out, _ = self.run_main(p, "--specs", self.write("wide.json", spec_table({"ai": 1.0})))
+        self.assertEqual(code, 0, out)
+        self.assertIn("ain.same_as_fixture.diff_pct \u00b11", out)
+
+    def test_missing_spec_key_is_bad_input(self):
+        p = self.write("r.json", record([step("2", "functional", 100, AI1, AI2),
+                                         step("6", "user", 300, AI1, AI2)]))
+        for key in cmp.SPEC_KEYS.values():
+            code, _, err = self.run_main(p, "--specs", self.write("cut.json", spec_table(drop=[key])))
+            self.assertEqual(code, 2, key)
+            self.assertIn(key, err)
+
+    def test_repo_table_has_every_key(self):
+        # Deleting one of T3-27's keys from $PORTTOOL's table turns this red (P21 does too).
+        path = cmp.default_specs()
+        if path is None or not path.is_file():
+            self.skipTest("PORTTOOL_REPO is not cloned beside OpenPLC_Test")
+        tol = cmp.load_tolerances(path)
+        self.assertEqual(set(tol), set(cmp.SPEC_KEYS))
 
     def test_outcome_differs(self):
         p = self.write("r.json", record([step("2", "functional", 100, AI1, AI2),

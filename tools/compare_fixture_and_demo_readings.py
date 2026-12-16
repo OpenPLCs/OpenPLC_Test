@@ -2,8 +2,11 @@
 
 Compares, in PortTool full-test records, step 2 (functional test, fixture
 firmware) with step 6 (user-level test, FixtureDemo built with the board package)
-item by item. Criteria, default tolerances and their sources:
-$PROD/docs/engineering/HOW-TO-RUN-TESTS.md "T3-27".
+item by item. Criteria: $PROD/docs/engineering/HOW-TO-RUN-TESTS.md "T3-27".
+The tolerances are keys of the port spec table (decision 255),
+$PORTTOOL/src/ptspec/port-specs.json, or the copy beside a PortTool given with
+--specs; their meaning and basis are in $PROD/docs/tables/PORT-SPECS.md. P21
+($TEST tools/check_port_specs.py) fails when the table lacks one of SPEC_KEYS.
 
     python tools/compare_fixture_and_demo_readings.py RECORD
     python tools/compare_fixture_and_demo_readings.py STEP2_RECORD STEP6_RECORD
@@ -20,14 +23,20 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import cfg  # noqa: E402
+
 FIXTURE_STEP = "2"
 DEMO_STEP = "6"
 
-# Defaults are provisional until measured on a board (decision 164).
-DEFAULT_AI_TOL = 0.5     # % FS
-DEFAULT_AO_TOL = 0.5     # % FS
-DEFAULT_TEMP_TOL = 2.0   # deg C
-DEFAULT_VDDA_TOL = 10.0  # mV
+# Tolerance kind -> port spec key: the window the demo's reading minus the
+# fixture's must fall in. P21 imports this to check the keys exist.
+SPEC_KEYS = {
+    "ai": "ain.same_as_fixture.diff_pct",         # % FS, per AI test point
+    "ao": "aout.same_as_fixture.diff_pct",        # % FS, per AO test point
+    "temp": "temp.same_as_fixture.diff_c",        # deg C
+    "vdda": "temp.same_as_fixture.vdda_diff_mv",  # mV
+}
 
 # Value fields compared numerically: item -> {field: (tolerance key, scale to the tolerance's unit)}.
 # ch<n>[1] is deci-Celsius (plan step "temperature").
@@ -40,6 +49,42 @@ UNITS = {"ai": "% FS", "ao": "% FS", "temp": "C", "vdda": "mV"}
 
 class BadInput(Exception):
     pass
+
+
+def default_specs():
+    """$PORTTOOL's table: the initial values every PortTool is built with."""
+    root = getattr(cfg, "PORTTOOL_REPO", "") or ""
+    return Path(root) / "src" / "ptspec" / "port-specs.json" if root else None
+
+
+def load_tolerances(path):
+    """kind -> (min, max) from the spec table; every SPEC_KEYS entry must be a range with both ends."""
+    if path is None:
+        raise BadInput("no port spec table: PORTTOOL_REPO is not set (tools/init_machine.py); give --specs")
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        specs = {s["key"]: s for s in data["specs"]}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise BadInput("port spec table %s: %s" % (path, e))
+    tol = {}
+    for kind, key in SPEC_KEYS.items():
+        s = specs.get(key)
+        if s is None:
+            raise BadInput("port spec table %s has no %s (T3-27's %s tolerance)" % (path, key, kind))
+        if s.get("op") != "range" or not isinstance(s.get("min"), (int, float)) \
+                or not isinstance(s.get("max"), (int, float)):
+            raise BadInput("port spec %s in %s is not a range with min and max" % (key, path))
+        tol[kind] = (float(s["min"]), float(s["max"]))
+    return tol
+
+
+def tol_text(t):
+    lo, hi = t
+    return "\u00b1%g" % hi if lo == -hi else "%g..%g" % (lo, hi)
+
+
+def within(d, t):
+    return t[0] <= d <= t[1]
 
 
 def load(path):
@@ -138,9 +183,10 @@ def compare(fx, dm, tol):
                                 "fixture only" if pb is None else "demo only"))
                     continue
                 d = pb["dev"] - pa["dev"]
-                note = "diff %+.3f %s, tol %g; raw %s / %s" % (d, UNITS[kind], tol[kind], pa["raw"], pb["raw"])
+                note = "diff %+.3f %s, tol %s; raw %s / %s" % (d, UNITS[kind], tol_text(tol[kind]),
+                                                                 pa["raw"], pb["raw"])
                 out.append((port, what, "%.3f" % pa["dev"], "%.3f" % pb["dev"], note,
-                            "same" if abs(d) <= tol[kind] else "DIFF"))
+                            "same" if within(d, tol[kind]) else "DIFF"))
         for field, (tkey, scale) in VALUE_FIELDS.get(key[0], {}).items():
             m = re.match(r"ch(\d+)\[", field)
             if m and key[1] and int(m.group(1)) != key[1]:
@@ -152,8 +198,8 @@ def compare(fx, dm, tol):
                             "field in one step only", "fixture only" if vb is None else "demo only"))
                 continue
             d = (vb - va) * scale
-            note = "diff %+g %s, tol %g" % (d, UNITS[tkey], tol[tkey])
-            out.append((port, what, "%g" % va, "%g" % vb, note, "same" if abs(d) <= tol[tkey] else "DIFF"))
+            note = "diff %+g %s, tol %s" % (d, UNITS[tkey], tol_text(tol[tkey]))
+            out.append((port, what, "%g" % va, "%g" % vb, note, "same" if within(d, tol[tkey]) else "DIFF"))
     return out
 
 
@@ -188,18 +234,25 @@ def main(argv=None):
                                              "with its step 6 (FixtureDemo), item by item.")
     ap.add_argument("records", nargs="+", metavar="RECORD",
                     help="one record holding steps 2 and 6, or the step-2 record then the step-6 record")
-    ap.add_argument("--ai-tol", type=float, default=DEFAULT_AI_TOL, help="AI point, %% FS (default %(default)s)")
-    ap.add_argument("--ao-tol", type=float, default=DEFAULT_AO_TOL, help="AO point, %% FS (default %(default)s)")
-    ap.add_argument("--temp-tol", type=float, default=DEFAULT_TEMP_TOL,
-                    help="temperature, deg C (default %(default)s)")
-    ap.add_argument("--vdda-tol", type=float, default=DEFAULT_VDDA_TOL,
-                    help="temperature channel reference, mV (default %(default)s)")
+    ap.add_argument("--specs", metavar="PORT_SPECS_JSON",
+                    help="port spec table to take the tolerances from, e.g. the port-specs.json beside "
+                         "PortTool (default: $PORTTOOL/src/ptspec/port-specs.json)")
+    ap.add_argument("--ai-tol", type=float, help="AI point, %% FS, \u00b1 (default: %s)" % SPEC_KEYS["ai"])
+    ap.add_argument("--ao-tol", type=float, help="AO point, %% FS, \u00b1 (default: %s)" % SPEC_KEYS["ao"])
+    ap.add_argument("--temp-tol", type=float, help="temperature, deg C, \u00b1 (default: %s)" % SPEC_KEYS["temp"])
+    ap.add_argument("--vdda-tol", type=float,
+                    help="temperature channel reference, mV, \u00b1 (default: %s)" % SPEC_KEYS["vdda"])
     args = ap.parse_args(argv)
     if len(args.records) > 2:
         ap.error("give one record, or two")
-    tol = {"ai": args.ai_tol, "ao": args.ao_tol, "temp": args.temp_tol, "vdda": args.vdda_tol}
 
     try:
+        specs = Path(args.specs) if args.specs else default_specs()
+        tol = load_tolerances(specs)
+        for kind, given in (("ai", args.ai_tol), ("ao", args.ao_tol), ("temp", args.temp_tol),
+                            ("vdda", args.vdda_tol)):
+            if given is not None:
+                tol[kind] = (-abs(given), abs(given))
         fx_path = args.records[0]
         dm_path = args.records[-1]
         fx_rep, dm_rep = load(fx_path), load(dm_path)
@@ -219,6 +272,7 @@ def main(argv=None):
     print("board %s" % (fx_rep.get("board_uid") or "?"))
     print("fixture: step %s of %s (firmware %s)" % (FIXTURE_STEP, fx_path, fx_rep.get("firmware") or "?"))
     print("demo:    step %s of %s" % (DEMO_STEP, dm_path))
+    print("tolerances: %s (%s)" % (specs, ", ".join("%s %s" % (SPEC_KEYS[k], tol_text(tol[k])) for k in SPEC_KEYS)))
     differ = report(rows)
     one_side = sorted({r[1] + " (" + r[5] + ")" for r in rows if r[5] not in ("same", "DIFF")})
     print("")

@@ -10,11 +10,14 @@ shared build, so nothing else notices when a key is added on one side only.
     python tools/check_port_specs.py
 
 Checks: every key of the table appears in the description's key column exactly
-once, and the description names no key the table does not have.
+once, and the description names no key the table does not have; every key
+T3-27 takes its tolerances from (compare_fixture_and_demo_readings.py
+SPEC_KEYS) is in the table and applies to the user-level firmware. PortTool's
+own test excuses those keys from "every key is used" (externalUse), so this is
+the check that notices one going missing.
 
 Not checked here, and where it is: that the plans and PortTool's own code write
-no numbers and use every key ($PORTTOOL `go test ./src/ptspec/`); T3-27's
-tolerances (the board package's step, after the fixture's).
+no numbers and use every key ($PORTTOOL `go test ./src/ptspec/`).
 
 Exit 0 = the two agree, 1 = they differ, 2 = a file is missing.
 """
@@ -27,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import cfg, prod_docs, Section, Ok, Fail, read_text  # noqa: E402
+from compare_fixture_and_demo_readings import SPEC_KEYS as T327_KEYS  # noqa: E402
 
 KEY = re.compile(r"`([a-z0-9]+(?:\.[a-z0-9_]+)+)`")
 
@@ -34,6 +38,10 @@ KEY = re.compile(r"`([a-z0-9]+(?:\.[a-z0-9_]+)+)`")
 def table_keys(path):
     data = json.loads(read_text(path))
     return [s["key"] for s in data.get("specs", [])], data.get("version", "?")
+
+
+def table_firmware(path):
+    return {s["key"]: s.get("firmware") or [] for s in json.loads(read_text(path)).get("specs", [])}
 
 
 def doc_keys(path):
@@ -78,9 +86,19 @@ def main():
     for k in sorted(set(dkeys) - set(tkeys)):
         Fail("NOT IN THE TABLE  %s  (in PORT-SPECS.md, not in port-specs.json)" % k)
         failed += 1
+    firmware = table_firmware(table)
+    for kind, k in sorted(T327_KEYS.items()):
+        if k not in firmware:
+            Fail("T3-27 USES A MISSING KEY  %s  (its %s tolerance, not in port-specs.json)" % (k, kind))
+            failed += 1
+        elif "user" not in firmware[k]:
+            Fail("T3-27 KEY NOT USER-LEVEL  %s  (firmware %s, T3-27 judges the user-level demo)"
+                 % (k, ",".join(firmware[k])))
+            failed += 1
     if failed:
         return 1
-    Ok("OK    %d keys, table version %s, each described once" % (len(tkeys), version))
+    Ok("OK    %d keys, table version %s, each described once; T3-27's %d keys present"
+       % (len(tkeys), version, len(T327_KEYS)))
     return 0
 
 
