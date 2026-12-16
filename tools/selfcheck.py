@@ -9,6 +9,11 @@ are not here -- they need a person or a board; --list names where they live.
     python tools/selfcheck.py --quick      skip the slow ones (every stand-in case and the Renode cases T1-27, T1-37, T3-05, T3-11, T4-01, T4-05, T4-10, T1-41)
     python tools/selfcheck.py --list       say what each step is, run nothing
 
+Every full or --quick run writes its result, dated and with the commit of every
+repo it read, to Output/selfcheck/<YYYYMMDD-HHMMSS>.json (the last RESULTS_KEPT
+are kept). P7 ($PROD tools/check_status_sync.py) reads them: a case the status
+table marks ✅ whose latest run here failed is reported there.
+
 Exit 0 = all pass, 1 = at least one failed. A check whose prerequisite is absent
 (no go, no Renode) reports SKIP and does not fail the run -- but the summary
 always names it, because a silently skipped check reads as a pass.
@@ -17,8 +22,11 @@ Step ids ARE the case ids, so "P2 passed" has exactly one meaning.
 """
 
 import argparse
+import json
+import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -66,6 +74,7 @@ CATALOG = [
      "BOOT0 held -> upload mode; a CDC request leaves lwIP down (T1-27 T1-25), in Renode"),
     ("T3-05",        "R3-08",                  "the examples boot through the real bootloader in Renode"),
     ("T3-11",        "R3-09",                  "the examples do what their headers say, in Renode"),
+    ("T3-23",        "R3-21",                  "the KNX object map generator: $ETSPROD's own unittest"),
     ("T4-01",        "R4-01",                  "the fixture's protocol contract: real porttool.c on the host against the golden file"),
     ("T4-05",        "R4-01",                  "the step-6 demo speaks the fixture protocol and runs every user-level item"),
     ("T4-10",        "R4-01",                  "PortTool runs a plan against the real fixture image in Renode"),
@@ -92,6 +101,67 @@ def print_catalog():
     print("  %d steps. --quick skips the stand-in cases, T1-27, T1-37, T3-05, T3-11, T4-01, T4-05, T4-10 and T1-41." % len(CATALOG))
     print("  On-board cases (tools/run_*.py, TestCase.exe against a board) are not here:")
     print("  each one's command is in %s." % CRITERIA_DOC)
+
+
+RESULT_DIR = TESTTOOL / "Output" / "selfcheck"
+RESULTS_KEPT = 30
+# The repos a run reads, for the commit ids in the result file.
+RESULT_REPOS = ("TEST_REPO", "BOOT_REPO", "CORE_REPO", "TOOL_REPO", "PORTTOOL_REPO", "ETSPROD_REPO", "DOCS_REPO")
+
+_ID = r"T\d-\d\d[a-z]?"
+_RANGE = re.compile(r"(%s)(?:\s*(?:-|–|\.\.)\s*(%s))?" % (_ID, _ID))
+
+
+def cases_of(step_id, name):
+    """The case ids one step stands for: its label and the ids its name lists,
+    ranges (T1-18a-T1-18g, T1-05..T1-12) expanded."""
+    out = []
+    for m in _RANGE.finditer(step_id + " " + name):
+        lo, hi = m.group(1), m.group(2)
+        out.append(lo)
+        if not hi:
+            continue
+        a, b = re.match(r"(T\d-)(\d\d)([a-z]?)", lo).groups(), re.match(r"(T\d-)(\d\d)([a-z]?)", hi).groups()
+        if a[0] == b[0] and a[1] == b[1] and a[2] and b[2]:
+            out += ["%s%s%s" % (a[0], a[1], chr(c)) for c in range(ord(a[2]), ord(b[2]) + 1)]
+        elif a[0] == b[0] and not a[2] and not b[2] and 0 < int(b[1]) - int(a[1]) < 20:
+            out += ["%s%02d" % (a[0], n) for n in range(int(a[1]), int(b[1]) + 1)]
+        else:
+            out.append(hi)
+    return sorted(set(out))
+
+
+def commit_of(path):
+    """HEAD of a repo, "+dirty" when its work tree has changes; "" when it is not a git clone."""
+    if not path or not Path(path).is_dir():
+        return ""
+    try:
+        head = subprocess.run(["git", "-C", str(path), "rev-parse", "--short=12", "HEAD"],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    except OSError:
+        return ""
+    return head + ("+dirty" if head and dirty else "")
+
+
+def write_result(started, quick):
+    """The dated result file P7 reads; returns its path."""
+    RESULT_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = started.strftime("%Y%m%d-%H%M%S")
+    doc = {
+        "schema": 1,
+        "entry": "OpenPLC_Test tools/selfcheck.py" + (" --quick" if quick else ""),
+        "started_at": started.isoformat(timespec="seconds"),
+        "ended_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "commits": {k: commit_of(getattr(cfg, k, "")) for k in RESULT_REPOS if getattr(cfg, k, "")},
+        "steps": [dict(r, cases=cases_of(r["id"], r["name"])) for r in results],
+    }
+    path = RESULT_DIR / ("%s.json" % stamp)
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for old in sorted(RESULT_DIR.glob("????????-??????.json"))[:-RESULTS_KEPT]:
+        old.unlink()
+    return path
 
 
 def record(step_id, name, state, note=""):
@@ -159,6 +229,7 @@ def main():
     # because on a freshly cloned machine this is the check that says what to go
     # and install. Nothing here fails the run: CubeIDE and a serial port are
     # needed to reach the board, not to pass the host-side checks.
+    started = datetime.now().astimezone()
     missing = probe()
     if missing:
         record("ENV", "this machine has the toolchain", "SKIP", ", ".join(missing))
@@ -178,6 +249,15 @@ def main():
              [python_exe(), HERE / "check_golden_vectors.py"], cwd=repo)
     run_step("P21", "the port spec table and PORT-SPECS.md name the same keys",
              [python_exe(), HERE / "check_port_specs.py"], cwd=repo)
+    # $ETSPROD has no selfcheck of its own; its unittest takes well under a second.
+    etsprod = getattr(cfg, "ETSPROD_REPO", "") or ""
+    if etsprod and Path(etsprod).is_dir():
+        run_step("T3-23", dict((c, n) for c, _, n in CATALOG)["T3-23"],
+                 [python_exe(), "-m", "unittest", "discover", "tests"], cwd=etsprod)
+    else:
+        Section("T3-23  " + dict((c, n) for c, _, n in CATALOG)["T3-23"])
+        Warn("SKIP - ETSPROD_REPO not cloned (tools/init_machine.py --redetect ETSPROD_REPO)")
+        record("T3-23", dict((c, n) for c, _, n in CATALOG)["T3-23"], "SKIP", "ETSPROD_REPO missing")
 
     if args.quick:
         for cid in ("T1-18a-T1-18g", "T1-22", "T1-38", "T2-05", "T2-19", "T1-01", "T1-13",
@@ -248,6 +328,10 @@ def main():
     skipped = sum(1 for r in results if r["state"] == "SKIP")
 
     print("")
+    try:
+        print("  result written to %s (P7 compares the status table with it)" % write_result(started, args.quick))
+    except OSError as e:
+        Warn("could not write the result file: %s" % e)
     if failed > 0:
         Fail("%d failed - do not go to the board until these are green" % failed)
         return 1
