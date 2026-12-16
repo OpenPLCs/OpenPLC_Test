@@ -6,7 +6,8 @@ GDB over ST-Link takes one register snapshot at the bootloader's Reset_Handler
 (the cold reference) and one at the app's Reset_Handler (the handover), then
 compares them. Allowed differences, and nothing else:
   - VTOR points at the app, RCC_RSR is cleared (the jump itself)
-  - safe_outputs.c's pins are push-pull low and their ports clocked (decision 81)
+  - safe_outputs.c's pins are push-pull at their safe level (low; KNX_TX per
+    knx_tx_level.h) and their ports clocked (decision 81)
 Status-only registers (RCC_CR, PWR_CSR1) and GPIO IDR are not compared.
 
 Not covered: peripherals outside the snapshot list below.
@@ -24,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from common import cfg, Section, Ok, Fail, EXE, _newest, cube_layout, get_programmer_cli  # noqa: E402
+import safe_outputs_table  # noqa: E402
 
 GDB_PORT = 61235
 PLUGINS = cube_layout(cfg.CUBEIDE)[0]
@@ -45,8 +47,8 @@ GPIO_IDR = 4
 
 
 def safe_pins():
-    src = (Path(cfg.BOOT_REPO) / "IAPServer" / "safe_outputs.c").read_text()
-    return [(p, int(n)) for p, n in re.findall(r"\{\s*GPIO([A-K]),\s*(\d+)U\s*\}", src)]
+    """(port letter, pin, level) of every k_pins[] row, for the default build."""
+    return [(port, pin, level) for _, port, pin, level in safe_outputs_table.safe_pins()]
 
 
 def gdb_script(app_reset):
@@ -79,7 +81,7 @@ def expected(cold, pins):
     # An unclocked GPIO port does not read back its registers, so the ports
     # the handover clocks are compared against their reset values (RM0433 GPIO
     # register map): MODER, OTYPER, OSPEEDR, PUPDR, (IDR), ODR.
-    for port in {p for p, _ in pins}:
+    for port in {p for p, _, _ in pins}:
         b = GPIO_BASE[port]
         reset = {"A": (0xABFFFFFF, 0, 0x0C000000, 0x64000000),
                  "B": (0xFFFFFEBF, 0, 0x000000C0, 0x00000100)}.get(
@@ -87,13 +89,13 @@ def expected(cold, pins):
         for i, v in enumerate(reset):
             want[b + 4 * i] = v
         want[b + 20] = 0
-    for port, n in pins:
+    for port, n, level in pins:
         b = GPIO_BASE[port]
         want[AHB4ENR] |= 1 << "ABCDEFGHIJK".index(port)
         want[b] = (want[b] & ~(3 << 2 * n)) | (1 << 2 * n)       # MODER: output
         want[b + 4] &= ~(1 << n)                                  # OTYPER: push-pull
         want[b + 12] &= ~(3 << 2 * n)                             # PUPDR: none
-        want[b + 20] &= ~(1 << n)                                 # ODR: low
+        want[b + 20] = (want[b + 20] & ~(1 << n)) | (level << n)  # ODR: safe level
     return want
 
 
@@ -112,7 +114,11 @@ def main():
     if not (gdbserver and gdb):
         Fail("need ST-LINK_gdbserver and arm-none-eabi-gdb from STM32CubeIDE")
         return 2
-    pins = safe_pins()
+    try:
+        pins = safe_pins()
+    except ValueError as e:
+        Fail("safe_outputs.c: %s" % e)
+        return 2
     if not pins:
         Fail("no pins parsed from safe_outputs.c")
         return 2

@@ -23,7 +23,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 
 from build_image import build_copy  # noqa: E402
-from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, read_text, run_capture  # noqa: E402
+from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, run_capture  # noqa: E402
+from safe_outputs_table import knx_tx_idle_high_default, safe_pins  # noqa: E402
 from run import (FQBN, PLATFORM, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
                  boot_log_text, flash_banks, symbols)
 
@@ -41,11 +42,13 @@ RUN_SECONDS = 8
 RENODE_TIMEOUT = 600
 
 
-def safe_pins():
-    """(name, port letter, pin) from k_pins[] in safe_outputs.c."""
-    src = read_text(Path(cfg.BOOT_REPO) / "IAPServer" / "safe_outputs.c")
-    return [(m.group(3).split(",")[0].strip(), m.group(1), int(m.group(2)))
-            for m in re.finditer(r"\{\s*GPIO([A-I]),\s*(\d+)U\s*\},\s*/\*\s*(.+?)\s*\*/", src)]
+KNX_TX = ("B", 14)
+
+
+def expected_level(port, pin):
+    """R1-39, not the table: every pin low, KNX_TX at its idle level, which
+    for a build without --define is the default in knx_tx_level.h."""
+    return knx_tx_idle_high_default() if (port, pin) == KNX_TX else 0
 
 
 def sample_hook(tag, ports):
@@ -124,13 +127,14 @@ def judge(out, log, tags, pins, ports, bor_level):
             checks.append(("%s: sampled" % tag, False))
             continue
         bad = []
-        for name, port, pin in pins:
+        for name, port, pin, _ in pins:
             moder, otyper, odr = got[tag][port]
-            if (moder >> 2 * pin) & 3 != 1 or (otyper >> pin) & 1 or (odr >> pin) & 1:
+            if (moder >> 2 * pin) & 3 != 1 or (otyper >> pin) & 1 or ((odr >> pin) & 1) != expected_level(port, pin):
                 bad.append("%s P%s%d MODER=%d OTYPER=%d ODR=%d" % (name, port, pin, (moder >> 2 * pin) & 3,
                                                                    (otyper >> pin) & 1, (odr >> pin) & 1))
-        checks.append(("%s: %d pins push-pull low%s" % (tag, len(pins), (" -- " + "; ".join(bad)) if bad else ""),
-                       not bad))
+        checks.append(("%s: %d pins push-pull at their safe level (low; KNX_TX %s)%s"
+                       % (tag, len(pins), "high" if expected_level(*KNX_TX) else "low",
+                          (" -- " + "; ".join(bad)) if bad else ""), not bad))
     m = re.search(r"OPTSR_CUR\s+(0x[0-9A-Fa-f]+)", out)
     level = (int(m.group(1), 16) >> BOR_LEV_SHIFT) & 3 if m else None
     want = 0 if bor_level is None else bor_level
@@ -161,11 +165,23 @@ def main():
             if bad:
                 Fail(why)
         return 2
-    pins = safe_pins()
+    try:
+        pins = safe_pins()
+    except ValueError as e:
+        Fail("safe_outputs.c: %s" % e)
+        return 2
     if len(pins) != 11:
         Fail("expected 11 pins in safe_outputs.c k_pins[], parsed %d" % len(pins))
         return 2
-    ports = sorted({port for _, port, _ in pins})
+    # The table's own levels are checked against R1-39 too, so a wrong level
+    # there is named here and not only seen as a wrong pin in Renode.
+    wrong = ["%s P%s%d: %d, want %d" % (name, port, pin, level, expected_level(port, pin))
+             for name, port, pin, level in pins if level != expected_level(port, pin)]
+    if KNX_TX not in {(port, pin) for _, port, pin, _ in pins}:
+        wrong.append("KNX_TX PB14 not in the table")
+    if wrong:
+        Fail("safe_outputs.c k_pins[] safe levels: " + "; ".join(wrong))
+    ports = sorted({port for _, port, _, _ in pins})
 
     # Unique per run: other Renode runs may be going on at the same time.
     root = Path(tempfile.mkdtemp(prefix="renode_t1-37_", dir=str(get_scratch_dir())))
@@ -186,7 +202,7 @@ def main():
     boot_sym = symbols(nm[-1], boot_elf)
     app_sym = symbols(nm[-1], build / (APP_EXAMPLE + ".ino.elf"))
 
-    failed = False
+    failed = bool(wrong)
     for label, bor_level in (("option bytes at reset value", None), ("BOR_LEV programmed to 3", 3)):
         Section("Renode: %s" % label)
         work = root / ("bor-%s" % ("reset" if bor_level is None else bor_level))
