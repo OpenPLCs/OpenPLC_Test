@@ -52,7 +52,7 @@ CATALOG = [
     ("P11",          "ENG-05",                 "the packaged IAPTool is not behind the repository"),
     ("P20",          "R1-20",                  "$BOOT's golden_vectors.h has the shape the shipping IAPTool produces"),
     ("P21",          "R4-04",                  "the port spec table and PORT-SPECS.md name the same keys"),
-    ("T1-18a-T1-18g", "R1-21",                 "IAPTool key/certificate match and first-upload claim against a stand-in board"),
+    ("T1-18a-T1-18g", "R1-21",                 "IAPTool key/certificate match and first-upload claim (T2-28..T2-30) against a stand-in board"),
     ("T1-22",        "R1-27",                  "a power cut in the erase window, then a re-upload, on the stand-in"),
     ("T1-38",        "R1-40",                  "the version gate: older refused, --force once, on the stand-in"),
     ("T2-05",        "R2-01 R2-02",            "factory reset and what follows it (T2-05 T2-09 T2-36) on the stand-in"),
@@ -271,7 +271,7 @@ def main():
     if not args.quick and sys.platform == "win32":
         # The board side is the real bootloader built for the PC, which needs
         # the host compiler (run_cases.py builds it).
-        run_step("T1-18a-T1-18g", "IAPTool key/certificate match and first-upload claim against a stand-in board",
+        run_step("T1-18a-T1-18g", dict((c, n) for c, _, n in CATALOG)["T1-18a-T1-18g"],
                  [python_exe(), TESTTOOL / "host" / "fakeboard" / "run_cases.py"],
                  needs=getattr(cfg, "HOST_CC", "") or "gcc")
         # Board lifecycle on the stand-in; T2-05 and T2-19 run their follow-on cases too.
