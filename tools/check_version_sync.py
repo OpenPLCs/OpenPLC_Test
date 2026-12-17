@@ -5,9 +5,15 @@ string and nothing links them. When they drifted (bootloader stuck on 0.1.2
 while the core said 0.1.3) the same board reported two versions and looked
 like a failed upgrade. This is release-checklist item B1, automated.
 
-Exit 0 = all agree, 1 = drift, 2 = a file is missing.
+The fixture firmware's version is checked the same way: it is written in four
+places in two repositories ($BOOT's porttool.c, the step-6 demo's protocol
+header, PortTool's own version and the fixture version PortTool ships with,
+decisions 120 and 258). PortTool's go test compares two of them, the demo test
+another pair, and only packing compared all four -- so a $BOOT bump without
+the PortTool side stayed green until somebody packed. Skipped by name when
+$PORTTOOL is not cloned.
 
-been shown to reach the same verdict through both.
+Exit 0 = all agree, 1 = drift, 2 = a file is missing.
 """
 
 import re
@@ -68,9 +74,32 @@ if stale:
         Warn(s)
     Warn("  -> if it is fixed, delete the entry; a stale known-issue is worse than none")
 
+Section("fixture firmware version")
+porttool = Path(getattr(cfg, "PORTTOOL_REPO", "") or "")
+if porttool.name and porttool.is_dir():
+    fixture = [
+        ("$BOOT     TestCase/porttool/porttool.c", Path(cfg.BOOT_REPO) / "TestCase" / "porttool" / "porttool.c",
+         r'#define\s+PORTTOOL_VERSION\s+"([^"]+)"', "PORTTOOL_VERSION"),
+        ("$PORTTOOL src/fixturedemo/FixtureDemo/fixture_proto.h",
+         porttool / "src" / "fixturedemo" / "FixtureDemo" / "fixture_proto.h",
+         r'#define\s+FX_PROTOCOL_VERSION\s+"([^"]+)"', "FX_PROTOCOL_VERSION"),
+        ("$PORTTOOL src/cmd/porttool/main.go", porttool / "src" / "cmd" / "porttool" / "main.go",
+         r'const\s+version\s*=\s*"([^"]+)"', "const version"),
+        ("$PORTTOOL src/ptship/ptship.go", porttool / "src" / "ptship" / "ptship.go",
+         r'const\s+FixtureVersion\s*=\s*"([^"]+)"', "FixtureVersion"),
+    ]
+    seen = [(label, get_one(path, pat, what)) for label, path, pat, what in fixture]
+    for label, v in seen:
+        print("  %-55s %s" % (label, v))
+    if len({v for _, v in seen}) > 1:
+        Fail("the fixture version differs between these places; bump them together")
+        bad += 1
+else:
+    Warn("SKIP - PORTTOOL_REPO is not cloned")
+
 Section("result")
 if bad > 0:
     Fail("version drift")
     sys.exit(1)
-Ok("all three agree on %s" % v_boot)
+Ok("firmware %s agrees in all three places; the fixture version agrees where it is written" % v_boot)
 sys.exit(0)

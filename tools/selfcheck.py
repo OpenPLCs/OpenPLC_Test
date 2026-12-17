@@ -48,11 +48,12 @@ results = []
 CATALOG = [
     ("ENV",          "-",                      "this machine has the toolchain"),
     ("H3",           "-",                      "TestCase.exe builds and go vet is clean (imports IAPTool's packages)"),
-    ("P1",           "ENG-02",                 "firmware version agrees in all three places"),
+    ("P1",           "ENG-02",                 "firmware version agrees in all three places, fixture version in all four"),
     ("P2",           "ENG-03 R1-06 R1-07 R2-01 R1-14 R3-04", "cross-repo mirrored code has not diverged (calibration area: three ways)"),
     ("P11",          "ENG-05",                 "the packaged IAPTool is not behind the repository"),
     ("P20",          "R1-20",                  "$BOOT's golden_vectors.h has the shape the shipping IAPTool produces"),
     ("P21",          "R4-04",                  "the port spec table and PORT-SPECS.md name the same keys"),
+    ("P22",          "ENG-10",                 "no repo tracks control characters, machine values, scratch citations, CR scripts, leftovers or dead links"),
     ("T1-18a-T1-18g", "R1-21",                 "IAPTool key/certificate match and first-upload claim (T2-28..T2-30) against a stand-in board"),
     ("T1-22",        "R1-27",                  "a power cut in the erase window, then a re-upload, on the stand-in"),
     ("T1-38",        "R1-40",                  "the version gate: older refused, --force once, on the stand-in"),
@@ -259,7 +260,7 @@ def main():
     repo = cfg.TEST_REPO
     run_step("H3", "TestCase.exe builds and go vet is clean (imports IAPTool's packages)",
              ["go", "vet", "./..."], needs="go", cwd=repo, indent=2)
-    run_step("P1", "firmware version agrees in all three places",
+    run_step("P1", "firmware version agrees in all three places, fixture version in all four",
              [python_exe(), HERE / "check_version_sync.py"], cwd=repo)
     run_step("P2", "cross-repo mirrored code has not diverged (calibration area: three ways)",
              [python_exe(), HERE / "check_mirror_sync.py"], cwd=repo)
@@ -269,6 +270,8 @@ def main():
              [python_exe(), HERE / "check_golden_vectors.py"], cwd=repo)
     run_step("P21", "the port spec table and PORT-SPECS.md name the same keys",
              [python_exe(), HERE / "check_port_specs.py"], cwd=repo)
+    run_step("P22", dict((c, n) for c, _, n in CATALOG)["P22"],
+             [python_exe(), HERE / "check_repo_hygiene.py"], cwd=repo)
     # $ETSPROD has no selfcheck of its own; its unittest takes well under a second.
     etsprod = getattr(cfg, "ETSPROD_REPO", "") or ""
     if etsprod and Path(etsprod).is_dir():

@@ -363,7 +363,7 @@ target voltage during the cut: 0.00V -- confirmed off
 
 备份域是固件自己清的：
 bootloader 选 LSE、Arduino core 选 LSI，HAL 见 `RTCSEL` 要变就强制复位整个备份域。
-决定、理由和修法见 [DECISIONS.md 第 57 条](../../../OpenPLC_Instruction/docs/tables/DECISIONS.md)。
+决定、理由和修法见 [DECISIONS.md 第 57 条](../../OpenPLC_Instruction/docs/tables/DECISIONS.md)。
 
 ### 证据：不断电的对照实验
 
