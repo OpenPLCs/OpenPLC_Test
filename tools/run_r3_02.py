@@ -6,8 +6,8 @@ GDB over ST-Link takes one register snapshot at the bootloader's Reset_Handler
 (the cold reference) and one at the app's Reset_Handler (the handover), then
 compares them. Allowed differences, and nothing else:
   - VTOR points at the app, RCC_RSR is cleared (the jump itself)
-  - safe_outputs.c's pins are push-pull at their safe level (low; KNX_TX per
-    knx_tx_level.h) and their ports clocked (decision 81)
+  - safe_outputs.c's pins are push-pull at their safe level (low; KNX_TX
+    high) and their ports clocked (decision 81)
 Status-only registers (RCC_CR, PWR_CSR1) and GPIO IDR are not compared.
 
 Not covered: peripherals outside the snapshot list below.

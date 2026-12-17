@@ -14,9 +14,9 @@ flash (0x08100000 reads 0xFFFF). Renode does not fault on an unmapped address,
 so the BusFault the board case T3-26 uses cannot be raised here.
 
 After the fault each run must show: the last-fault record in SRAM4 (UsageFault,
-that address); the [sys][FAULT] line in the boot log; DO1-8, AO VIN, KNX_TX and
-RY1-6 push-pull outputs driven low (they were high before in the fixture and
-sketch runs); LED3 on a minority of the time and off the rest; the core inside
+that address); the [sys][FAULT] line in the boot log; DO1-8, AO VIN and RY1-6
+push-pull outputs driven low (they were high before in the fixture and sketch
+runs) and KNX_TX driven high, its bus idle level; LED3 on a minority of the time and off the rest; the core inside
 fault_stop(); and no second pass through the reset handler. The watchdog run
 must show the bootloader's three lines, the Watchdog record and the sketch's
 setup() never entered.
@@ -57,11 +57,21 @@ RENODE_TIMEOUT = 900
 BOOT_S = {"bootloader": 8, "fixture": 4, "sketch": 26, "watchdog": 14}
 
 
+# R1-39, not the table: every output low, KNX_TX high (its bus idle level).
+KNX_TX = ("B", 14)
+
+
 def stop_pins():
-    """(name, port letter, pin) from k_off[] in fault_stop.c: what a fault must switch off."""
+    """(name, port letter, pin, level) from k_off[] in fault_stop.c: what a fault
+    must put at its safe level. The level is the one R1-39 asks for; a table
+    row that says otherwise is reported by main() before any run."""
     src = read_text(Path(cfg.BOOT_REPO) / "IAPServer" / "fault_stop.c")
-    return [(m.group(3).strip(), m.group(1), int(m.group(2)))
-            for m in re.finditer(r"\{\s*GPIO([A-I]),\s*(\d+)U\s*\},\s*/\*\s*(.+?)\s*\*/", src)]
+    return [(m.group(4).strip(), m.group(1), int(m.group(2)), int(m.group(3)))
+            for m in re.finditer(r"\{\s*GPIO([A-I]),\s*(\d+)U,\s*([01])U\s*\},\s*/\*\s*(.+?)\s*\*/", src)]
+
+
+def safe_level(port, pin):
+    return 1 if (port, pin) == KNX_TX else 0
 
 
 def read_lines(tag, addrs):
@@ -155,12 +165,12 @@ def judge_fault(kind, out, log, pins, ports, stop_addr):
         return [("Renode ran the whole script (see console.txt)", False)]
     checks = []
     if kind in ("fixture", "sketch"):
-        on = [name for name, port, pin in pins
+        on = [name for name, port, pin, _ in pins
               if name.startswith(("DO", "RY")) and pin_state(before, ports, port, pin) == (1, 1)]
         checks.append(("before the fault DO1-8 and RY1-6 are on (%d of 14)" % len(on), len(on) == 14))
     checks.append(("no fault on record before it", before[-1] >> 24 != 0xFA))
-    off = [name for name, port, pin in pins if pin_state(after, ports, port, pin) != (1, 0)]
-    checks.append(("all %d outputs are push-pull and low after it%s"
+    off = [name for name, port, pin, _ in pins if pin_state(after, ports, port, pin) != (1, safe_level(port, pin))]
+    checks.append(("all %d outputs are push-pull at their safe level after it (low; KNX_TX high)%s"
                    % (len(pins), "" if not off else " (not: %s)" % ", ".join(off)), not off))
     pc, meta = after[-2], after[-1]
     # The stacked PC is the undefined instruction's or the one after it.
@@ -243,7 +253,12 @@ def main():
     if len(pins) != 17:
         Fail("expected 17 pins in fault_stop.c k_off[], parsed %d" % len(pins))
         return 2
-    ports = sorted({port for _, port, _ in pins} | {LED3[0]})
+    wrong = ["%s P%s%d: %d, want %d" % (name, port, pin, level, safe_level(port, pin))
+             for name, port, pin, level in pins if level != safe_level(port, pin)]
+    if wrong:
+        Fail("fault_stop.c k_off[] has the wrong safe level: %s" % "; ".join(wrong))
+        return 1
+    ports = sorted({port for _, port, _, _ in pins} | {LED3[0]})
 
     # Unique per run: other Renode runs may be going on at the same time.
     root = Path(tempfile.mkdtemp(prefix="renode_t1-41_", dir=str(get_scratch_dir())))

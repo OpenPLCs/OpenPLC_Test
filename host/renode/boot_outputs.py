@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, run_capture  # noqa: E402
-from safe_outputs_table import knx_tx_idle_high_default, safe_pins  # noqa: E402
+from safe_outputs_table import safe_pins  # noqa: E402
 from run import (FQBN, PLATFORM, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
                  boot_log_text, flash_banks, symbols)
 
@@ -46,9 +46,8 @@ KNX_TX = ("B", 14)
 
 
 def expected_level(port, pin):
-    """R1-39, not the table: every pin low, KNX_TX at its idle level, which
-    for a build without --define is the default in knx_tx_level.h."""
-    return knx_tx_idle_high_default() if (port, pin) == KNX_TX else 0
+    """R1-39, not the table: every pin low, KNX_TX high (its bus idle level)."""
+    return 1 if (port, pin) == KNX_TX else 0
 
 
 def sample_hook(tag, ports):
@@ -132,9 +131,8 @@ def judge(out, log, tags, pins, ports, bor_level):
             if (moder >> 2 * pin) & 3 != 1 or (otyper >> pin) & 1 or ((odr >> pin) & 1) != expected_level(port, pin):
                 bad.append("%s P%s%d MODER=%d OTYPER=%d ODR=%d" % (name, port, pin, (moder >> 2 * pin) & 3,
                                                                    (otyper >> pin) & 1, (odr >> pin) & 1))
-        checks.append(("%s: %d pins push-pull at their safe level (low; KNX_TX %s)%s"
-                       % (tag, len(pins), "high" if expected_level(*KNX_TX) else "low",
-                          (" -- " + "; ".join(bad)) if bad else ""), not bad))
+        checks.append(("%s: %d pins push-pull at their safe level (low; KNX_TX high)%s"
+                       % (tag, len(pins), (" -- " + "; ".join(bad)) if bad else ""), not bad))
     m = re.search(r"OPTSR_CUR\s+(0x[0-9A-Fa-f]+)", out)
     level = (int(m.group(1), 16) >> BOR_LEV_SHIFT) & 3 if m else None
     want = 0 if bor_level is None else bor_level

@@ -146,12 +146,8 @@ def get_signed_bytes_recipe(path):
     return re.sub(r"\s+", " ", m.group(1)).strip()
 
 
-def compare_bytes(name, left, right, left_only=None):
-    """Two files that must be identical to the byte. Reported like an anchor.
-
-    left_only: a token; lines of `left` that contain it are dropped before the
-    comparison (a build switch the left copy carries ahead of the right one).
-    """
+def compare_bytes(name, left, right):
+    """Two files that must be identical to the byte. Reported like an anchor."""
     global failed, skipped
 
     missing = [str(q) for q in (left, right) if not Path(q).exists()]
@@ -163,14 +159,8 @@ def compare_bytes(name, left, right, left_only=None):
         return
     a = Path(left).read_bytes().replace(b"\r\n", b"\n")
     b = Path(right).read_bytes().replace(b"\r\n", b"\n")
-    dropped = 0
-    if left_only:
-        keep = [ln for ln in a.split(b"\n") if left_only.encode() not in ln]
-        dropped = a.count(b"\n") - (len(keep) - 1)
-        a = b"\n".join(keep)
     if a == b:
-        extra = ", %d %s line(s) left out" % (dropped, left_only) if dropped else ""
-        Ok("OK    %s  (%d bytes, identical%s)" % (name, len(a), extra))
+        Ok("OK    %s  (%d bytes, identical)" % (name, len(a)))
         return
     Fail("DIFF  %s" % name)
     Fail("        %s  (%d bytes)" % (left, len(a)))
@@ -513,14 +503,9 @@ for _name in ("sha256.c", "iap_cert.c"):
 # The last fault stop and the fault stop itself (decision 208, mirror 23): the
 # bootloader, the fixture image and the application must stop the same way and
 # read each other's record.
-# fault_stop.c: the bootloader copy may carry lines naming KNX_TX_IDLE_HIGH (the
-# KNX TX circuit under test, IAPServer/knx_tx_level.h; default 0 compiles to
-# the core's code). The core follows once that hardware revision is final;
-# then the token goes and this exception with it.
 for _name in ("boot_fault.c", "boot_fault.h", "fault_stop.c", "fault_stop.h"):
     compare_bytes(_name, BOOT / "IAPServer" / _name,
-                  LIVE / "cores/arduino/stm32" / _name,
-                  left_only="KNX_TX_IDLE_HIGH" if _name == "fault_stop.c" else None)
+                  LIVE / "cores/arduino/stm32" / _name)
 
 # iap_auth.c is NOT byte-identical and must not be: the Arduino side carries
 # only the verifying half. These two functions happen to be shared whole.
