@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from common import EXE, Fail, Ok, Section, cfg, get_scratch_dir, read_text, run_capture  # noqa: E402
-from run import PLATFORM, TIM6_SCALE_HOOK  # noqa: E402
+from run import PLATFORM  # noqa: E402
 import nettcp  # noqa: E402
 
 BOARD = HERE / "fixture_board.repl"
@@ -128,10 +128,6 @@ def machine_lines(name, uid_words, port, w, card):
         # at the default 100 MIPS this host runs the firmware about 7x slower
         # than real time, at 10 Renode keeps virtual time on the wall clock.
         "cpu PerformanceInMips 10",
-        # The HAL tick is TIM6; scale the prescaler the firmware writes to the
-        # model's clock so every HAL_Delay lasts its real time. One helper shared
-        # with the bootloader Renode cases (run.TIM6_SCALE_HOOK).
-        TIM6_SCALE_HOOK,
         # VREFINT is ADC3 channel 19, and the ADC model has channels 0..18: sampling
         # 19 takes Renode down (IndexOutOfRange in STM32_ADC_Common). What the
         # firmware writes for channel 19 -- its place in the sequence (SQR1 SQ1)

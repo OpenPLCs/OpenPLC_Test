@@ -48,19 +48,15 @@ OWNER_FORMAT_VER = 4
 # The UID the Renode run pins (run_renode()); the owner record names that board.
 RENODE_UID = bytes(12)
 
-# The HAL tick runs off TIM6. The firmware programs its prescaler for the
-# 200 MHz timer clock its PLL setup gives, but Renode's clock tree stays on the
-# 64 MHz HSI, so without a correction a HAL_Delay takes about three times as long
-# (the tick is 200/64 too slow) and every boot window runs three times its real
-# length. Scaling the prescaler the firmware writes (TIM6_PSC, offset 0x28) by
-# 64/200 puts virtual time back on the board's. One helper, used by every Renode
-# case whose timing comes from the HAL tick: T3-05 (here), T1-27, T1-37, T3-11,
-# T1-41 and T4-10 (fixture.py).
-TIM6_SCALE_HOOK = ('sysbus SetHookBeforePeripheralWrite sysbus.timer6 '
-                   '"if offset == 0x28: value = (value + 1) * 64 // 200 - 1"')
+# Timing: plc_h743.repl gives Renode's RCC model the board's 25 MHz HSE. The
+# model derives the timer clocks and the SysTick rate from the PLL setup the
+# firmware writes, so the bootloader's TIM6 tick and the sketch's SysTick both
+# run at their real rate in virtual time. (Until 2026-12-17 the model ran on its
+# default 8 MHz HSE: TIM6 got 64 MHz instead of 200, and every case scaled the
+# prescaler by 64/200 with a write hook. Not needed any more.)
 
-# With the tick scaled, the bootloader's boot window is its real ~2.5 s, not
-# three times that; the signature check runs in virtual time from the CPU model.
+# The bootloader's boot window is its real ~2.5 s; the signature check runs in
+# virtual time from the CPU model.
 RUN_SECONDS = 8
 # Second run with a fresh hook on loop(): proves loop() is still being entered.
 # Longer than the slowest example's one pass of loop(): AO_Outputs steps five
@@ -72,6 +68,20 @@ SD_IMAGE_SIZE = 64 << 20
 RENODE_TIMEOUT = 1800
 
 PLATFORM = HERE / "plc_h743.repl"
+
+
+def app_mpu_off_hook(addr):
+    """Monitor line that switches Renode's MPU model off when the sketch reaches
+    `addr`: main() or setup(), both after premain() has set the MPU up.
+
+    The board package sets up the bootloader's MPU regions in premain()
+    (decision 267). Renode checks every access against an enabled MPU on its slow
+    path: with it on, 8 emulated seconds of an example took 83 s instead of 11 s
+    (2026-12-17). Switching it off there keeps the configuration itself in
+    the run -- a fault in MPU_Config() still shows up as HIT fault -- and makes
+    the rest fast. The real chip pays nothing for the MPU; its regions are
+    checked against the bootloader's by P2, not here."""
+    return 'cpu AddHook 0x%08X "self.MPUEnabled = False"' % addr
 
 
 def boot_log_commands():
@@ -154,11 +164,11 @@ def run_renode(renode, work, sym, sd_image):
         "sysbus LoadBinary @%s/bank1.bin 0x%08X" % (w, FLASH),
         "sysbus LoadBinary @%s/bank2.bin 0x%08X" % (w, FLASH + FLASH_SIZE // 2),
         "cpu VectorTableOffset 0x%08X" % FLASH,
-        TIM6_SCALE_HOOK,
         # The card-detect pin reads "present" in Renode; without a card the
         # SDMMC model never answers CMD0 and setup() hangs.
         "machine SdCardFromFile @%s sysbus.sdmmc 0x%X false" % (sd_image.as_posix(), SD_IMAGE_SIZE),
         'cpu AddHook 0x%08X "self.InfoLog(\'HIT setup\')"' % sym["setup"],
+        app_mpu_off_hook(sym["main"]),
         # One-shot: a hook left on loop() slows examples that loop without delay() to a crawl.
         'cpu AddHook 0x%08X "self.InfoLog(\'HIT loop\'); self.RemoveHooksAt(0x%08X)"' % (loop, loop),
         'cpu AddHook 0x%08X "self.InfoLog(\'HIT fault\')"' % sym["Default_Handler"],

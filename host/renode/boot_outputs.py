@@ -25,7 +25,7 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, run_capture  # noqa: E402
 from safe_outputs_table import safe_pins  # noqa: E402
-from run import (FQBN, PLATFORM, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
+from run import (FQBN, PLATFORM, app_mpu_off_hook, boot_log_commands,  # noqa: E402
                  boot_log_text, flash_banks, symbols)
 
 APP_EXAMPLE = "SystemLED"
@@ -36,7 +36,7 @@ FLASH_REG = 0x52002000
 OPTKEYR, OPTCR, OPTSR_CUR, OPTSR_PRG = 0x08, 0x18, 0x1C, 0x20
 BOR_LEV_SHIFT = 2
 BOR_WARNING = "Brown-out reset is at level"
-# Virtual time, with the TIM6 tick scaled: the app's setup() starts at about 2.5 s.
+# Virtual time: the app's setup() starts at about 2.5 s.
 RUN_SECONDS = 8
 # Wall clock; a run takes about a minute.
 RENODE_TIMEOUT = 600
@@ -67,7 +67,6 @@ def run_renode(work, boot_sym, app_sym, ports, bor_level):
         "sysbus LoadBinary @%s/bank1.bin 0x08000000" % w,
         "sysbus LoadBinary @%s/bank2.bin 0x08100000" % w,
         "cpu VectorTableOffset 0x08000000",
-        TIM6_SCALE_HOOK,
     ]
     if bor_level is not None:
         # The option-byte programming sequence ST-Link uses: unlock, stage, start.
@@ -83,6 +82,7 @@ def run_renode(work, boot_sym, app_sym, ports, bor_level):
               ("app-setup", app_sym["setup"])]
     for tag, addr in points:
         lines.append('cpu AddHook 0x%08X "%s; self.RemoveHooksAt(0x%08X)"' % (addr, sample_hook(tag, ports), addr))
+    lines.append(app_mpu_off_hook(app_sym["main"]))
     lines += ['emulation RunFor "00:00:%02d"' % RUN_SECONDS, 'echo "SAMPLE app-running"']
     lines += ["sysbus ReadDoubleWord 0x%08X" % (GPIO_BASE[p] + off) for p in ports for off in (MODER, OTYPER, ODR)]
     lines += ['echo "SAMPLES DONE"'] + boot_log_commands() + ["q"]

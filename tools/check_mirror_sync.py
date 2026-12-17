@@ -989,6 +989,17 @@ compare_anchor("UID -> USB serial", {
                              r'Sprintf\("%0(\d)X%0(\d)X", uint32\(w\[(\d)\]\s*\+\s*w\[(\d)\]\), w\[(\d)\]\s*>>\s*(\d+)\)'),
 })
 
+# --- hardware configuration (mirror 24) --------------------------------------
+# Clock tree, kernel clocks, MPU and caches, SDRAM (and its datasheet limits),
+# safe outputs, USB, Ethernet and lwIP, CAN, RS232, RS485, DAC/VREF, RTC, KNX,
+# SD, watchdog and option bytes: the board package against the bootloader and
+# the fixture firmware, key by key. Allowed differences, each with its reason,
+# are listed in tools/hwconfig_mirror.py and printed at the end of its section.
+import hwconfig_mirror  # noqa: E402
+_hw_failed, _hw_skipped = hwconfig_mirror.check(BOOT, LIVE)
+failed += _hw_failed
+skipped += _hw_skipped
+
 # --- what this script does not check ----------------------------------------
 Section("not covered by this script -- still manual")
 print("  - $CORE_LIVE vs $CORE_REPO: use tools/check_core_sync.py")

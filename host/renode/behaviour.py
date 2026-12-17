@@ -33,7 +33,7 @@ sys.path.insert(0, str(HERE.parent.parent / "tools"))
 
 from build_image import build_copy  # noqa: E402
 from common import EXE, Fail, Ok, Section, cfg, get_iap_tool, get_scratch_dir, read_text, run_capture  # noqa: E402
-from run import (FQBN, PLATFORM, RENODE_TIMEOUT, TIM6_SCALE_HOOK, boot_log_commands,  # noqa: E402
+from run import (FQBN, PLATFORM, RENODE_TIMEOUT, app_mpu_off_hook, boot_log_commands,  # noqa: E402
                  boot_log_text, flash_banks, symbols)
 import netpeer  # noqa: E402
 import ymodem  # noqa: E402
@@ -47,8 +47,8 @@ GPIO_BASE = {"A": 0x58020000, "B": 0x58020400, "C": 0x58020800, "D": 0x58020C00,
 ODR = 0x14
 DAC_DHR12R1, DAC_DHR12R2 = 0x40007408, 0x40007414
 SD_IMAGE_SIZE = 64 << 20
-# With the TIM6 tick scaled (run.TIM6_SCALE_HOOK), the app's setup() starts about
-# 2.2 s of virtual time after reset, not three times that.
+# The app's setup() starts about 2.2 s of virtual time after reset (the RCC model
+# runs on the board's HSE, see run.py).
 BOOT_S = 4
 BRIDGE_CS = HERE / "udp_frame_bridge.cs"
 
@@ -178,7 +178,6 @@ def header(w, ex):
         "sysbus LoadBinary @%s/bank1.bin 0x08000000" % p,
         "sysbus LoadBinary @%s/bank2.bin 0x08100000" % p,
         "cpu VectorTableOffset 0x08000000",
-        TIM6_SCALE_HOOK,
         "uart4 CreateFileBackend @%s/uart4.txt true" % p,
         "usart2 CreateFileBackend @%s/usart2.txt true" % p,
     ]
@@ -192,7 +191,7 @@ def header(w, ex):
 
 def run_renode(w, ex, sym):
     p = w.path.as_posix()
-    lines = header(w, ex) + ex.script(w, sym) + boot_log_commands() + ['echo "END"', "q"]
+    lines = header(w, ex) + [app_mpu_off_hook(sym["main"])] + ex.script(w, sym) + boot_log_commands() + ['echo "END"', "q"]
     (w.path / "run.resc").write_text("\n".join(lines) + "\n")
     peers = ex.peers(w)
     for start, _ in peers:

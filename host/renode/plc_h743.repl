@@ -25,3 +25,8 @@ adc3:
 
 adcM1S2:
     referenceVoltage: 2.5
+
+// The board's HSE crystal is 25 MHz (HARDWARE-FACTS); the RCC model derives
+// SYSCLK, and from it the SysTick rate, from this.
+rcc:
+    hseFrequency: 25000000
